@@ -35,12 +35,24 @@ fields, `config_version` 1) is **no longer read** by the SDK.
   compiles. See [Migrating from version 1](#migrating-from-version-1).
 :::
 
+:::warning[Splash variant numbers changed in 2.1.10]
+The splash Get Started variants now run **0 to 5**. The old `1`, `2` and `3`
+(button + banner, button + native, button only) are now **`3`, `4` and `5`**, and the
+new `1` and `2` are *direct* flows with a banner or native ad and **no button**.
+Any other value behaves as `1`.
+
+A Firebase value that still holds an old number **changes meaning silently** — an old
+`1` (button + banner) becomes direct + banner, so the Get Started button disappears.
+Update `first_launch_get_started_variant` and `second_launch_get_started_variant` in
+the console. See [Splash — Get Started variants](#splash--get-started-variants).
+:::
+
 ## Integration at a glance
 
 | Where | What you call |
 |---|---|
 | `Application.onCreate` | Put `default_navigation_configuration.json` in `assets/`, pass it with `RemoteConfigDefaults…setNavigationConfigurationAsset(...)`, call `initWithRemoteConfig(...)` |
-| Splash screen | `ads.startup.start(...)` (it loads the navigation config) → read the Get Started variant to build the UI → `nav.onSplashContinue(host)` |
+| Splash screen | `ads.startup.start(...)` (it loads the navigation config) → read the Get Started variant (`0`-`5`) to build the UI → `nav.onSplashContinue(host)` |
 | Language screen | `nav.onLanguageSelected(host, fromSplash)` on Done |
 | Onboarding screen | `nav.onOnboardingComplete(host)` when finished |
 | Premium screen | `nav.onPremiumClose(host, fromSplash)` on close or back |
@@ -125,14 +137,16 @@ navigation config is loaded.
 
 ## 2. Splash screen
 
-Run the startup flow, build the UI from the Get Started variant, and hand the click
-to the SDK. `isFirstLaunch()` decides which of the two variant fields applies:
+Run the startup flow, build the UI from the Get Started variant, and hand control to
+the SDK. `isFirstLaunch()` decides which of the two variant fields applies:
 
 ```kotlin title="SplashActivity.kt"
 class SplashActivity : AppCompatActivity() {
     private val nav by lazy { NavigationFlowManager.getInstance(this) }
     private val ads by lazy { AdMobManager.getInstance(application) }
     private val host by lazy { AppNavigationHost(this, AdPlacementKeys.SPLASH_INTERSTITIAL) }
+    private val handler = Handler(Looper.getMainLooper())
+    private var continued = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -143,7 +157,7 @@ class SplashActivity : AppCompatActivity() {
             // The navigation config is loaded by now.
             ads.initializeAds(
                 onInitializationComplete = { setupSplash() },
-                onInitializationFailed = { setupSplash() }
+                onInitializationFailed = { setupSplash() }   // no ads (e.g. consent not given): still show the splash
             )
         }
     }
@@ -152,23 +166,77 @@ class SplashActivity : AppCompatActivity() {
         val variant = if (nav.isFirstLaunch()) nav.config.splash.firstLaunchGetStartedVariant
                       else nav.config.splash.secondLaunchGetStartedVariant
         when (variant) {
-            0 -> nav.onSplashContinue(host)           // direct — no button
-            1 -> { showGetStartedButton(); loadBanner() }
-            2 -> { showGetStartedButton(); loadNative() }
-            else -> showGetStartedButton()            // button only
+            0 -> continueOnce()                                              // direct, no ad
+            2 -> directWithAd { loadNative(SPLASH_AD_TIMEOUT_MS) { continueOnce() } }   // direct + native
+            3 -> { showGetStartedButton(); if (ads.isAdsInitialized) loadBanner() }      // button + banner
+            4 -> { showGetStartedButton(); if (ads.isAdsInitialized) loadNative() }      // button + native
+            5 -> showGetStartedButton()                                      // button only
+            else -> directWithAd { loadBanner(SPLASH_AD_TIMEOUT_MS) { continueOnce() } } // 1 and unknown: direct + banner
         }
-        btnGetStarted.setOnClickListener { nav.onSplashContinue(host) }
     }
+
+    /** Direct variants with an ad: wait for the ad, but never hang, and go at once without ads. */
+    private fun directWithAd(loadAd: () -> Unit) {
+        if (!ads.isAdsInitialized) { continueOnce(); return }
+        handler.postDelayed({ continueOnce() }, SPLASH_AD_TIMEOUT_MS + 1_000L)   // backup timer
+        loadAd()
+    }
+
+    /** Leaves the splash exactly once, however many ad callbacks or timers fire. */
+    private fun continueOnce() {
+        if (continued || isFinishing || isDestroyed) return
+        continued = true
+        handler.removeCallbacksAndMessages(null)
+        nav.onSplashContinue(host)
+    }
+
+    // Variants 3-5: the button click continues.
+    // btnGetStarted.setOnClickListener { nav.onSplashContinue(host) }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        handler.removeCallbacksAndMessages(null)
+    }
+
+    private companion object { const val SPLASH_AD_TIMEOUT_MS = 5_000L }
 }
 ```
 
-`onSplashContinue` (called immediately for variant `0`, or from the button for
-variants `1`-`3`) re-checks the launch state, picks the `first_launch` or
+`onSplashContinue` re-checks the launch state, picks the `first_launch` or
 `second_launch` list and opens its first applicable step. The splash only decides
-*what to render*, never *where to go next*.
+*what to render*, never *where to go next*. It is called immediately for variant `0`,
+once the splash ad has loaded or failed for variants `1` and `2`, and from the button
+for `3`-`5`.
 
-The two variant fields are independent: a common setup is `1` (button + banner) for a
+**The direct variants with an ad (`1`, `2`)** continue from the ad's callback, which
+fires once whether the ad loaded, failed or timed out. Three details keep them safe:
+continue **only once** (a one-shot guard such as `continueOnce()`), keep a **backup timer**
+a little longer than the ad's own timeout, and **continue at once when ads can't be
+requested** (`ads.isAdsInitialized` is `false`, for example when consent was not given).
+
+The two variant fields are independent: a common setup is `3` (button + banner) for a
 first-time user and `0` (direct) for everyone after.
+
+### Preload only the first ad of the journey
+
+:::info[Added in 2.1.10]
+`nav.nextAfterSplash()` tells you where `onSplashContinue` would go right now and which
+ad it would show first, without navigating.
+:::
+
+```kotlin
+val next: NextStep = nav.nextAfterSplash()   // NextStep(screen, adBefore)
+
+when (next.adBefore) {
+    AdBefore.INTERSTITIAL, AdBefore.APP_OPEN_THEN_INTERSTITIAL -> { /* preload the splash interstitial */ }
+    AdBefore.APP_OPEN -> { /* preload the app-open ad */ }
+    AdBefore.NONE -> Unit
+}
+```
+
+It applies the same rules as continuing — disabled steps, steps overridden off, screens
+already done and premium-only steps for a premium user are skipped — so you preload the
+ad the user will actually see, not the ads of later steps.
 
 ## 3. Implement NavigationHost
 
@@ -299,10 +367,16 @@ independently for a first-time and a returning user:
 
 | Value | UI |
 |---|---|
-| `0` | Direct flow, **no** button — navigation runs immediately |
-| `1` | "Get Started" button + **Banner** ad |
-| `2` | "Get Started" button + **Native** ad |
-| `3` | "Get Started" button only |
+| `0` | Direct flow: **no** button and **no** ad — navigation runs immediately |
+| `1` | Direct flow + **Banner** ad — no button; continues once the banner loads or fails |
+| `2` | Direct flow + **Native** ad — no button; continues once the native ad loads or fails |
+| `3` | "Get Started" button + **Banner** ad |
+| `4` | "Get Started" button + **Native** ad |
+| `5` | "Get Started" button only |
+| anything else | Same as `1` |
+
+The numbers `1`-`3` meant button + banner / button + native / button only before
+`2.1.10`; they are now `3`-`5`.
 
 ### First launch vs returning user
 
@@ -444,9 +518,9 @@ they are safe to keep or delete.
       "show_consent": true,
       "_show_consent_help": "true = show Google UMP consent form on splash before continuing; false = skip it.",
 
-      "first_launch_get_started_variant": 1,
+      "first_launch_get_started_variant": 3,
       "second_launch_get_started_variant": 0,
-      "_get_started_variant_help": "0 = direct flow, no button (navigate immediately) | 1 = 'Get Started' button + Banner ad | 2 = button + Native ad | 3 = button only. Set independently for a first-time vs a returning user."
+      "_get_started_variant_help": "0 = direct flow, no button and no ad (navigate immediately) | 1 = direct flow + Banner ad (no button; continues once the banner loads or fails) | 2 = direct flow + Native ad (same, with a native ad) | 3 = 'Get Started' button + Banner ad | 4 = button + Native ad | 5 = button only | any other value = same as 1. Set independently for a first-time vs a returning user."
     },
 
     "flows": {
@@ -479,8 +553,8 @@ which counts as `2`).
 |---|---|---|
 | `config_version` | `2` | The schema version. `1` or lower is rejected; omitted counts as `2` only when `flows` is present |
 | `splash.show_consent` | `true` | Run the consent step of the startup flow |
-| `splash.first_launch_get_started_variant` | `0` | Splash UI for a first-time user |
-| `splash.second_launch_get_started_variant` | `0` | Splash UI for a returning user |
+| `splash.first_launch_get_started_variant` | `0` | Splash UI for a first-time user: `0`-`5` (table above); anything else counts as `1` |
+| `splash.second_launch_get_started_variant` | `0` | Splash UI for a returning user: same values |
 | `flows.first_launch` | `["language","onboarding","main"]` | The journey for a first-time user |
 | `flows.second_launch` | `["main"]` | The journey for a returning user |
 | `screens` | none | Optional per-screen, per-launch refinements |
@@ -541,7 +615,7 @@ nav.logConfig()
 ║ config_version: 2
 ╠─ SPLASH ──────────────────────────────────────────────────────
 ║ show_consent        = true   (true=show UMP form on splash)
-║ first_launch_get_started_variant  = 1   (0=direct/no-button, 1=button+banner, 2=button+native, 3=button only)
+║ first_launch_get_started_variant  = 3   (0=direct, 1=direct+banner, 2=direct+native, 3=button+banner, 4=button+native, 5=button only, else=1)
 ║ second_launch_get_started_variant = 0   (same meaning, for a returning user)
 ╠─ FLOWS ───────────────────────────────────────────────────────
 ║ first_launch = splash → language → premium → onboarding → main

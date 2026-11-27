@@ -42,7 +42,7 @@ Then in the app module:
 
 ```kotlin title="app/build.gradle.kts"
 dependencies {
-    implementation("com.ozi.admob:ads:2.1.2") // check the latest published version with your lead
+    implementation("com.ozi.admob:ads:2.1.10") // check the latest published version with your lead
 }
 ```
 
@@ -70,11 +70,14 @@ configurations.configureEach {
 
 ### Which Next-Gen SDK version this pulls in
 
-`com.ozi.admob:ads:2.1.2` depends on Google's
-`com.google.android.libraries.ads.mobile.sdk:ads-mobile-sdk:1.5.0` — that's
-the actual ad-serving SDK underneath this facade. You don't declare it
-yourself (it comes in transitively via `api(...)` in the library), but you
-need this number when picking mediation adapters — see below.
+`com.ozi.admob:ads:2.1.10` depends on Google's
+`com.google.android.libraries.ads.mobile.sdk:ads-mobile-sdk:1.7.0` — that's
+the actual ad-serving SDK underneath this facade (it was `1.5.0` in `2.1.2`).
+You don't declare it yourself (it comes in transitively via `api(...)` in the
+library), but you need this number when picking mediation adapters — see below.
+
+The same release also brings Google's consent library (User Messaging Platform
+`4.0.0`) and Play's in-app update library (`2.1.0`); you don't declare either.
 
 ### Picking mediation adapter versions
 
@@ -87,10 +90,10 @@ mediation network that "initializes" but never actually serves an ad.
 Every mediation adapter's own changelog states a minimum requirement like
 *"requires Google Mobile Ads SDK 22.x or higher"* — that version number is
 from the **legacy** `play-services-ads` numbering scheme, not the Next-Gen
-`ads-mobile-sdk` version (`1.5.0`) this SDK actually uses. Google doesn't
+`ads-mobile-sdk` version (`1.7.0`) this SDK actually uses. Google doesn't
 publish a separate Next-Gen-specific compatibility table — Next-Gen SDK
 ships the classes adapters expect as a forward-compatible stand-in for the
-legacy SDK, and there's no simple "1.5.0 = legacy X.Y.Z" conversion to look
+legacy SDK, and there's no simple "1.7.0 = legacy X.Y.Z" conversion to look
 up. Don't try to match version *numbers* across the two schemes — they're
 unrelated.
 :::
@@ -98,7 +101,7 @@ unrelated.
 What actually works, in order:
 
 1. **Always keep the `play-services-ads`/`play-services-ads-lite` exclude above** — every mediation adapter you add will try to pull the legacy SDK back in transitively, and it will silently coexist-crash or duplicate-symbol-fail if you don't.
-2. **Pick the latest published version of each adapter you need.** Adapter maintainers keep them forward-compatible with the current Next-Gen SDK going forward; older adapter versions predating Next-Gen SDK support are the ones actually at risk, not newer ones.
+2. **Use the versions in the [standard list](#standard-mediation-networks) below, or newer.** Adapter maintainers keep them forward-compatible with the current Next-Gen SDK going forward; older adapter versions predating Next-Gen SDK support are the ones actually at risk, not newer ones. Google's adapter changelogs also state which Next-Gen SDK version each release was built and tested with — the table below carries that.
 3. **Verify empirically, not by reading version numbers** — Google's own guidance for Next-Gen mediation is to check this at runtime rather than trust a compatibility table that doesn't exist:
    ```kotlin
    MobileAds.initialize(context, InitializationConfig.Builder(appId).build()) { status ->
@@ -110,44 +113,69 @@ What actually works, in order:
    Log.d("Mediation", "Served by: ${ad.responseInfo?.mediationAdapterClassName}")
    ```
    If an adapter's `initializationState` never reaches ready, or `mediationAdapterClassName` never shows that network even though it's configured, that adapter version isn't actually compatible — try the latest release of that adapter before assuming the network itself is the problem.
-4. **Before migrating a revenue-earning app, confirm the network has a Next-Gen adapter at all** — not every legacy mediation partner has shipped one. The Meta Audience Network adapter that the legacy `1.4.x` line ships, for example, is **not** a dependency on this Next-Gen line — check the [mediation network list](https://developers.google.com/admob/android/choose-networks) for Next-Gen support before committing to a network for a live app.
+
+   The SDK already prints the first half for you: look in Logcat for `mediation adapters initialized in … ms:` followed by each adapter's state and how long it took. Adapters initialize in the background, so a slow one never delays your ads — see [Startup Flow](/xml-sdk/startup-flow#ads-are-ready-as-soon-as-the-sdk-is).
+4. **Before adding a network that isn't in the list below, confirm it has a Next-Gen adapter at all** — not every mediation partner has shipped one. An adapter whose changelog never names a Next-Gen SDK version hasn't been verified against it. Check the [mediation network list](https://developers.google.com/admob/android/choose-networks) before committing to a network for a live app.
 
 ### Standard mediation networks
 
-Every Ozi project should include these networks. **Versions are deliberately
-not pinned here** — adapter releases move independently of this SDK and a
-copy-pasted number goes stale fast. Get the current version for each,
-matched against the Next-Gen SDK version above, from the
-[official AdMob mediation page](https://developers.google.com/admob/android/mediation)
-before adding any of these:
+Every Ozi project should include these networks, at these versions — the set the
+team has standardized on for the Next-Gen line:
 
 ```kotlin title="app/build.gradle.kts"
 dependencies {
-    implementation("com.google.ads.mediation:applovin:<see official docs>")
-    implementation("com.google.ads.mediation:vungle:<see official docs>")
-    implementation("com.google.ads.mediation:facebook:<see official docs>")
-    implementation("com.google.ads.mediation:mintegral:<see official docs>")
-    implementation("com.google.ads.mediation:pangle:<see official docs>")
-    implementation("com.unity3d.ads:unity-ads:<see official docs>")     // Unity's own SDK
-    implementation("com.google.ads.mediation:unity:<see official docs>") // the AdMob adapter for it
+    implementation("com.google.ads.mediation:vungle:7.8.0.0")
+    implementation("com.google.ads.mediation:facebook:6.22.1.0")
+    implementation("com.google.ads.mediation:mintegral:17.2.21.0")
+    implementation("com.google.ads.mediation:pangle:8.4.0.5.0")
+    implementation("com.google.ads.mediation:unity:4.21.0.0")
+    implementation("com.unity3d.ads:unity-ads:4.22.0")                 // Unity's own SDK
+    implementation("com.google.ads.mediation:applovin:13.7.0.0")
+    implementation("com.google.ads.mediation:fyber:8.5.1.0")           // DT Exchange
+    implementation("com.google.ads.mediation:moloco:4.14.1.0")
+    implementation("com.google.ads.mediation:inmobi:11.5.1.0")
 }
 ```
 
-:::warning[Meta/Facebook — verify Next-Gen support before relying on it]
-This is the one network flagged above (point 4) as not shipping a Next-Gen
-adapter as of this SDK's last verified check. If your project needs Meta
-Audience Network, confirm on the official mediation page and via the
-runtime check above that it's actually initializing and serving on Next-Gen
-before treating it as production-ready — don't assume it works because it's
-in this list.
+| Network | Adapter | Google's changelog: built and tested with Next-Gen | Extra Maven repository |
+|---|---|---|---|
+| Liftoff Monetize (Vungle) | `vungle:7.8.0.0` | `1.6.0` | none |
+| Meta Audience Network | `facebook:6.22.1.0` | `1.7.0` | none |
+| Mintegral | `mintegral:17.2.21.0` | `1.6.0` | **yes** — Mintegral's |
+| Pangle | `pangle:8.4.0.5.0` | `1.6.0` | **yes** — Pangle's |
+| Unity Ads | `unity:4.21.0.0` (+ `unity-ads:4.22.0`) | `1.5.0` | none |
+| AppLovin | `applovin:13.7.0.0` | `1.6.0` | none |
+| DT Exchange (Fyber) | `fyber:8.5.1.0` | `1.6.0` | none |
+| Moloco | `moloco:4.14.1.0` | `1.6.0` | none |
+| InMobi | `inmobi:11.5.1.0` | `1.6.0` | none |
+
+"Built and tested with" is the line in each adapter's changelog on Google's
+mediation pages, not a minimum requirement — this SDK is on Next-Gen `1.7.0`, and
+the runtime check above is what actually confirms an adapter works. These are
+the versions as of this SDK release: adapters move independently, so before
+changing one, read its page on the
+[official AdMob mediation site](https://developers.google.com/admob/android/mediation).
+
+:::tip[Meta is now a normal member of the list]
+Earlier docs flagged Meta Audience Network as having no Next-Gen adapter. Its
+`6.22.1.0` changelog now says it was built and tested with Next-Gen `1.7.0` — the
+same version this SDK uses — so it needs no special handling. Verify it at runtime
+like any other network.
 :::
 
-Pangle needs its own Maven repository in addition to the adapter dependency
-— add it to the **existing** `dependencyResolutionManagement` block from
-step 1 above, not a separate `allprojects { repositories { ... } }` block.
-This project's `repositoriesMode` is set to `FAIL_ON_PROJECT_REPOS`, which
-specifically *rejects* per-module repository declarations like `allprojects`
-— the centralized block is the only place a new repository can go:
+:::warning[Google's pages tell you to add play-services-ads — don't]
+Every network page on Google's site is written for the *legacy* SDK and starts with
+`implementation("com.google.android.gms:play-services-ads:...")`. Skip that line and
+keep the `play-services-ads` / `play-services-ads-lite` exclude from the top of this
+page. Only the adapter lines are needed.
+:::
+
+**Mintegral and Pangle each need their own Maven repository** in addition to the
+adapter dependency. Add them to the **existing** `dependencyResolutionManagement`
+block from step 1 above, not a separate `allprojects { repositories { ... } }`
+block. This project's `repositoriesMode` is set to `FAIL_ON_PROJECT_REPOS`, which
+specifically *rejects* per-module repository declarations like `allprojects` — the
+centralized block is the only place a new repository can go:
 
 ```kotlin title="settings.gradle.kts"
 dependencyResolutionManagement {
@@ -155,7 +183,8 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        maven { url = uri("https://artifact.bytedance.com/repository/pangle/") } // Pangle adapter
+        maven { url = uri("https://artifact.bytedance.com/repository/pangle/") }                            // Pangle adapter
+        maven { url = uri("https://dl-maven-android.mintegral.com/repository/mbridge_android_sdk_oversea") } // Mintegral adapter
         maven {
             url = uri("sftp://172.16.3.122:22/home/altaf/maven-repo")
             credentials { /* … */ }
@@ -163,6 +192,9 @@ dependencyResolutionManagement {
     }
 }
 ```
+
+Only add the lines for the networks you include. The other adapters in the list
+resolve from Google Maven or Maven Central, which the block already has.
 
 ## 2. Manifest
 
@@ -217,10 +249,10 @@ val ads = AdMobManager.getInstance(application)
 
 ads.startup.start(this) { result ->
     if (isFinishing || isDestroyed) return@start
-    // Granted, declined, timed out or failed — the ads flow carries on either way.
+    // The callback always arrives. initializeAds() starts ads only if consent allows it.
     ads.initializeAds(
         onInitializationComplete = { /* load the app-open ad, then continue the splash */ },
-        onInitializationFailed = { /* continue without ads */ }
+        onInitializationFailed = { /* continue without ads (also called when consent doesn't allow ads yet) */ }
     )
 }
 ```

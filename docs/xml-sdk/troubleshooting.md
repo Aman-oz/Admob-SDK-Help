@@ -22,6 +22,10 @@ title: Troubleshooting
 - Verify the `showForcefully` argument matches your intent
 - Confirm you're not accidentally mixing the `loadAd`/`showAd` flow with `loadAndShowAd` — they track separate loaded-ad state
 
+#### An interstitial takes too long, or the loading dialog isn't mine
+- Not preloaded yet: `showAd` / `showAndLoadAd` / `showAdWithTimeAndCounter` wait up to `interstitialLoadTimeout` (8 s by default). Lower it with `setInterstitialLoadTimeout`, or preload earlier
+- Before `2.1.10`, `showAd` and `showAdWithTimeAndCounter` ignored `dialogTimeout` and `dialogModel` when they had to load the ad, so a custom dialog was missing. Update the SDK
+
 #### Native ad not loading
 - Layout is missing `ad_media`, or another required ID doesn't match exactly — see [Native Ads](/xml-sdk/ad-formats/native)
 - Root tag / `MediaView` still point at the legacy `com.google.android.gms.ads.nativead` package instead of `com.google.android.libraries.ads.mobile.sdk.nativead`
@@ -49,6 +53,14 @@ title: Troubleshooting
 - The fetch didn't finish within `remoteConfigTimeoutMs` (6 s), or Firebase isn't configured (no `google-services.json`). The SDK carries on with the cached or default values and applies the fetch when it lands
 - Reading the navigation config before the startup callback — it still holds the in-code defaults (not your default JSON file) until the config is loaded
 
+#### Ads don't start and `onInitializationFailed` runs (no error in the network)
+- The startup flow's consent step ran and Google's `canRequestAds` is `false` — the user declined, or the form was closed or timed out. This is the consent gate working: `initializeAds()` reports an `IllegalStateException` ("user consent does not allow ad requests yet") and `ads.isAdsInitialized` stays `false`. See [Startup Flow](/xml-sdk/startup-flow#consent-gates-ads-never-the-flow)
+- Offer a Privacy settings entry (`ads.isPrivacyOptionsRequired` → `ads.showPrivacyOptionsForm(activity)`): if the user then allows ads, the SDK initializes right after the form closes
+- To confirm during testing, check `result.canRequestAds` in the startup callback
+
+#### Ads are slow to start, or one network seems to block the others
+- Since `2.1.10` ads are ready as soon as Google's SDK has initialized; adapters finish in the background. Look in Logcat for `mediation adapters initialized in … ms:` — it lists each adapter's state and time, so a slow or failing adapter is easy to spot. An adapter that never reaches ready is usually an incompatible version: move to the [standard list](/xml-sdk/getting-started#standard-mediation-networks)
+
 #### The consent form shows on every launch
 - `consentTestMode = true` in `StartupOptions`, or `isTest = true` in a manual call, resets the saved consent and forces an EEA test setup on every run. Remove it for real builds
 
@@ -63,6 +75,15 @@ title: Troubleshooting
 - Play's `versionCode` isn't higher than the installed one, or the two builds are signed with different keys
 - Another update dialog was already on screen (the call is ignored and reports `false`)
 - In the startup flow `updateOutcome = FAILED` means Play didn't answer within 5 s. Filter Logcat for `AppUpdateController`
+
+#### The splash lost its Get Started button, or shows an ad I didn't expect
+- Since `2.1.10` the variants run `0`–`5`: **`1` and `2` are direct flows (no button)**, and the old `1`, `2`, `3` are now `3`, `4`, `5`. A Firebase value that was not renumbered changes the screen — see [Splash — Get Started variants](/xml-sdk/navigation-configuration#splash--get-started-variants)
+- Any value outside `0`–`5` behaves as `1` (direct + banner)
+
+#### The resume ad doesn't show, or shows on a screen it shouldn't
+- Not shown: the app was away for less than `openAdResumeTime` (5 s by default), `isSplash` is `true`, the screen is in `setResumeAdExcludedActivities`, `setShouldShowResumeAd(false)`, the user is premium, or the `app_open_resume` placement is disabled. The Logcat tag `Monetization :- OpenAd Resume` says which
+- Shown on a screen where it must not be: list that Activity in `setResumeAdExcludedActivities(...)`
+- No dialog before the ad: `setResumeAdLoadingDialog` is `null` by default
 
 #### Navigation doesn't follow the JSON I edited
 - You edited `navigation_configuration`. Version `2.1.x` reads **`app_navigation_configuration`**, and the old key is ignored

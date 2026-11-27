@@ -300,6 +300,13 @@ Fallback order is always: fetched Firebase value → in-app custom default (via
 `RemoteConfigDefaults.Builder().addCustomDefault(...)`) → the default passed at
 the call site.
 
+:::info[Fixed in 2.1.10]
+For `getRemoteBoolean`, `getRemoteInt` / `getRemoteLong` and `getRemoteDouble`, a key that
+Firebase has **no value for** (not in the fetched config, not in Firebase's defaults) used to
+return `false` / `0`, hiding the default you passed. It now falls through to your default, as
+this order says. If you relied on the old `false` / `0`, pass it explicitly.
+:::
+
 ## Reading every value (debugging)
 
 Two different tools, depending on what you actually need — don't reach for

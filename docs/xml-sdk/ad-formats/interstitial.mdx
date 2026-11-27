@@ -129,6 +129,25 @@ interstitialAdLoader.showAdWithTimeAndCounterForPlacement(
 ) { }
 ```
 
+### Loading dialog and wait time
+
+Two settings control what the user waits through when an interstitial isn't preloaded yet.
+
+```kotlin
+// Application.onCreate: how long show calls wait for an ad that isn't ready (default 8000 ms)
+adMobManager.setInterstitialLoadTimeout(5_000L)
+```
+
+:::info[Added in 2.1.10]
+`setInterstitialLoadTimeout` applies to `showAd`, `showAndLoadAd` and `showAdWithTimeAndCounter`
+(and their `...ForPlacement` versions); it replaces a fixed 8 s. `loadAndShowAd` keeps using
+its own `timeoutMillis` argument. When the wait runs out, your flow continues without the ad.
+:::
+
+`showAd` and `showAdWithTimeAndCounter` now also use the `dialogTimeout` and `dialogModel` you
+pass when they have to **load** an ad first. Before, that path ignored them, so a custom dialog
+only appeared when the ad was already preloaded.
+
 **Disabled-placement behavior differs by method** — `loadAdForPlacement`
 reports `false` when disabled, but every `show*/loadAndShow*ForPlacement`
 variant reports **`true`** so navigation still proceeds. Full table in

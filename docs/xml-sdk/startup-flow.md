@@ -75,10 +75,11 @@ override fun onCreate(savedInstanceState: Bundle?) {
         Log.d(TAG, "startup: update=${result.updateOutcome} consent=${result.consentOutcome} " +
                 "canRequestAds=${result.canRequestAds} in ${result.elapsedMs}ms")
 
-        // Granted, declined, timed out or failed — the ads flow carries on either way.
+        // The callback always arrives. initializeAds() starts the ads SDK only if consent
+        // allows ad requests; otherwise onInitializationFailed runs and you carry on without ads.
         ads.initializeAds(
-            onInitializationComplete = { continueSplash() },   // load the app-open ad, then navigate
-            onInitializationFailed = { continueSplash() }      // go on without ads
+            onInitializationComplete = { continueSplash() },   // ads are ready: load the app-open ad, then navigate
+            onInitializationFailed = { continueSplash() }      // no ads (consent not given, or init failed): navigate
         )
     }
 }
@@ -172,33 +173,57 @@ The Remote Config, update-query and consent-info timeouts are measured from the 
 | | `TIMED_OUT` | Google or the form didn't answer in time; the last saved consent state applies |
 | | `FAILED` | The request or the form failed; the last saved consent state applies |
 | `consentStatus` | `UNKNOWN` · `NOT_REQUIRED` · `REQUIRED` · `OBTAINED` | Where the user stands, as Google reports it (see below) |
-| `canRequestAds` | `true` / `false` | Google's `canRequestAds` at the end of the flow. Informational |
+| `canRequestAds` | `true` / `false` | Google's `canRequestAds` at the end of the flow. When the consent step ran, `initializeAds()` starts ads only if this is `true` (see below) |
 | `elapsedMs` | milliseconds | From `start` to the callback, dialogs and forms included |
 
-## Consent never stops the ads flow
+## Consent gates ads, never the flow
 
-Whether the user accepts, declines, the form times out or it fails, the callback
-**still arrives** and your app carries on. The SDK handles the consent step end
-to end:
+Whatever happens in the consent step — accepted, declined, timed out or failed — the
+callback **still arrives**, so your splash can never get stuck. What consent controls
+is whether the ads SDK gets **initialized**:
+
+- `initializeAds()` starts the ads SDK only if Google's `canRequestAds()` is `true`
+  **when the consent step ran**. Otherwise it does nothing and calls
+  `onInitializationFailed` with an `IllegalStateException` ("Ads not initialized: user
+  consent does not allow ad requests yet."), so you carry on without ads.
+- **No gate** when the consent step was skipped (`askConsent = false`, or `show_consent`
+  is `false`), or when you don't use the startup flow.
+- The gate is **live**: `initializeAds()` re-reads Google's answer when you call it,
+  not a value captured earlier.
+- Until the ads SDK is initialized, `ads.isAdsInitialized` is `false` and every
+  load/show call is skipped (it reports no ad). Nothing touches an uninitialized ads SDK.
+  Use `isAdsInitialized` to avoid building ad UI that cannot fill.
+
+Whether a user who *declines* still gets generic ads depends on Google's own rules and
+on the choices your consent message offers; the SDK simply follows `canRequestAds`.
+Google's consent SDK also does **not** say whether the user accepted or declined —
+`OBTAINED` only means they completed the form.
+
+**Letting the user change their mind.** In the EEA/UK and some US states the app must
+offer a way to reopen the consent form. Show a "Privacy settings" row when
+`ads.isPrivacyOptionsRequired` is `true`, and open the form from it:
+
+```kotlin
+if (ads.isPrivacyOptionsRequired) {
+    privacyRow.setOnClickListener {
+        ads.showPrivacyOptionsForm(this) { error -> /* null = shown and closed fine */ }
+    }
+}
+```
+
+If ads were held back by consent (you used `setDeferAdsInit(true)` and
+`initializeAds()` reported a failure) and the user now allows them,
+`showPrivacyOptionsForm` **initializes the ads SDK right after the form closes** — no
+extra call needed. The row is valid once the consent info has been requested, which the
+startup flow does.
+
+How the SDK handles the consent step end to end:
 
 1. It asks Google whether a form is needed (5 s cap).
 2. It loads the form (8 s cap). If it can't load in time, the flow moves on and
    the form is never shown late on top of whatever your app moved on to.
 3. It shows the form — the user's time, so not timed.
 4. It reports what happened.
-
-The ad SDK applies whatever choice Google has stored: personalized ads when the
-user allowed them, generic ones otherwise. Note that Google's consent SDK does
-**not** say whether the user accepted or declined — `OBTAINED` only means they
-completed the form.
-
-:::note[If a project needs stricter handling]
-`consentOutcome`, `consentStatus` and `canRequestAds` are informational; the SDK
-never gates ads on them. Google's guidance is to request ads only when
-`canRequestAds` is `true`, so if a project needs that behavior (for example
-after a policy review for EEA/UK users), check `result.canRequestAds` in the
-callback before calling `initializeAds()`.
-:::
 
 ## What setDeferAdsInit does
 
@@ -208,7 +233,7 @@ callback before calling `initializeAds()`.
 | | `false` (default) | `true` |
 |---|---|---|
 | `initWithRemoteConfig` | Starts Remote Config **and** initializes ads right away | Starts Remote Config **only** |
-| Ads SDK initialized | In `Application.onCreate` | When you call `initializeAds()` |
+| Ads SDK initialized | In `Application.onCreate` | When you call `initializeAds()` — and consent allows it |
 | Use when | You don't use the startup flow, or want ads ready before any flow | You use the startup flow and want consent settled before ads initialize |
 
 **Why defer.** Initializing the ads SDK also initializes every mediation adapter
@@ -220,6 +245,8 @@ consent, that should happen *after* the consent step, not before it.
 
 - Set it `true` only if something will call `initializeAds()` — normally the
   startup callback, **in every case**. Forget it and ads are never initialized.
+- Handle `onInitializationFailed`: besides a real failure, it is how `initializeAds()`
+  reports "consent does not allow ads yet". Carry on without ads.
 - Call it **before** `initWithRemoteConfig`.
 - Leave it `false` if you don't use the startup flow.
 - While deferred, the automatic resume-ad handlers stay idle, so nothing touches
@@ -227,6 +254,19 @@ consent, that should happen *after* the consent step, not before it.
 - `initializeAds()` reuses the app ID you gave `initWithRemoteConfig`. If that was
   never called, it throws `IllegalStateException`; call `initialize(appId)` with
   an explicit ID instead.
+
+## Ads are ready as soon as the SDK is
+
+`initializeAds()` (and `initialize(appId)`) report completion — and `isAdsInitialized`
+turns `true` — as soon as Google's `MobileAds.initialize` returns, which is when the
+ads SDK can actually load ads. **Mediation adapters keep initializing in the
+background**; their own completion only logs each adapter's state and how long it took
+(`mediation adapters initialized in … ms:` in Logcat).
+
+This matters when an adapter is slow or misconfigured. Waiting for every adapter used to
+hold all ads back until the slowest one finished or timed out — about 30 s in the
+worst case — so one incompatible network could delay every ad after launch. Now it
+cannot.
 
 ## Guarantees
 
@@ -239,6 +279,8 @@ consent, that should happen *after* the consent step, not before it.
   was interrupted, and receives the result.
 - The flow loads the navigation config itself once Remote Config resolves, so apps
   no longer call `NavigationFlowManager.loadFromRemoteConfig()` for this.
+- `ads.startup.lastResult` is what `initializeAds()` consults for the consent gate, so it
+  reflects the outcome of the run in this process.
 
 ## Without the startup flow
 
@@ -261,9 +303,17 @@ the update dialog, see [In-App Updates → Testing](/xml-sdk/app-update#testing-
 Airplane mode is a good test too: the splash should continue after the caps, with
 `FAILED` or `TIMED_OUT` outcomes, and never hang.
 
+To test the consent gate, run with `consentTestMode = true`, close or decline the form
+so that `canRequestAds` stays `false`, and check that `initializeAds()` calls
+`onInitializationFailed`, that `ads.isAdsInitialized` is `false` and that no ads load.
+Then open the privacy options form (`showPrivacyOptionsForm`), grant consent, and ads
+should start without a restart.
+
 ## Common mistakes
 
 - **`setDeferAdsInit(true)` without `initializeAds()`** — ads never initialize.
+- **Treating `onInitializationFailed` as a crash** — it is also the normal "consent doesn't allow ads yet" signal. Continue your flow without ads.
+- **No "Privacy settings" row in the EEA/UK** — users then have no way to change a consent choice, and ads held back by consent can't start later.
 - **`consentTestMode = true` in a release build** — the form shows on every launch.
 - **Calling `start` from a screen that isn't a `ComponentActivity`** — it won't compile.
 - **Blocking `Application.onCreate`** — don't; `initWithRemoteConfig` returns immediately.

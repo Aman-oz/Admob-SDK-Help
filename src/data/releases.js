@@ -4,9 +4,10 @@
  *
  * Add a new release at the TOP of RELEASES; the popup then reappears once for
  * everyone because it keys off the latest version string. Entries come from
- * the SDK repo's tagged releases (v2.0.1, v2.0.2, v2.0.4, v2.0.5, v2.1.2). Versions
- * that were never tagged are not listed on their own: 2.1.2 below covers everything
- * since v2.0.5, including the interim 2.1.0-rc1 and 2.1.1 builds.
+ * the SDK repo's tagged releases (v2.0.1, v2.0.2, v2.0.4, v2.0.5, v2.1.2, v2.1.3) and
+ * the current build. Versions that were never tagged are not listed on their own:
+ * 2.1.2 below covers everything since v2.0.5 (including 2.1.0-rc1 and 2.1.1), and
+ * 2.1.10 covers everything since v2.1.3 (2.1.4 to 2.1.9 were interim builds).
  */
 
 export const CHANGE_TYPES = {
@@ -17,6 +18,120 @@ export const CHANGE_TYPES = {
 };
 
 export const RELEASES = [
+  {
+    version: '2.1.10',
+    date: '2026-11-27',
+    nextGen: '1.7.0',
+    summary:
+      'Splash variants 0 to 5 with direct banner and native flows, a way to preload only the first ad of the journey, richer resume ad controls, and ads that are ready as soon as Google\'s SDK is. Covers everything since 2.1.3.',
+    changes: [
+      {
+        type: 'new',
+        title: 'Splash Get Started variants 0 to 5',
+        body:
+          'New direct variants show a banner (1) or native ad (2) with no button and continue once the ad loads or fails. The button variants are now 3 (banner), 4 (native) and 5 (button only). Any other value behaves as 1.',
+        to: '/xml-sdk/navigation-configuration#splash--get-started-variants',
+      },
+      {
+        type: 'new',
+        title: 'nextAfterSplash(): preload only the first ad',
+        body:
+          'NavigationFlowManager.nextAfterSplash() returns where the journey goes next and which ad shows before it, using the same rules as onSplashContinue but without navigating.',
+        to: '/xml-sdk/navigation-configuration#preload-only-the-first-ad-of-the-journey',
+      },
+      {
+        type: 'improved',
+        title: 'Ads are ready as soon as Google\'s SDK is',
+        body:
+          'initializeAds() and isAdsInitialized no longer wait for every mediation adapter. Adapters finish in the background and log how long each took, so one slow adapter cannot hold every ad back.',
+        to: '/xml-sdk/startup-flow#ads-are-ready-as-soon-as-the-sdk-is',
+      },
+      {
+        type: 'new',
+        title: 'Resume ad controls',
+        body:
+          'setResumeAdExcludedActivities for screens that never get a resume ad, setResumeAdLoadingDialog for an overlay before the ad, and setResumeAdAutoPreload(false) to load on return instead of in the background.',
+        to: '/xml-sdk/ad-formats/app-open-resume#resume-ad-options',
+      },
+      {
+        type: 'improved',
+        title: 'Resume ads load on return when nothing is preloaded',
+        body:
+          'If the background preload failed or is still running, the SDK now loads an ad and shows it within the timeout instead of skipping that return.',
+        to: '/xml-sdk/ad-formats/app-open-resume#resume-ad-options',
+      },
+      {
+        type: 'new',
+        title: 'setInterstitialLoadTimeout',
+        body:
+          'Sets how long showAd, showAndLoadAd and showAdWithTimeAndCounter wait for an interstitial that is not preloaded yet. The default stays 8 seconds.',
+        to: '/xml-sdk/ad-formats/interstitial#loading-dialog-and-wait-time',
+      },
+      {
+        type: 'fix',
+        title: 'Interstitial dialog settings are honoured',
+        body:
+          'showAd and showAdWithTimeAndCounter used to ignore dialogTimeout and dialogModel when they had to load the ad first. They now use them.',
+        to: '/xml-sdk/ad-formats/interstitial#loading-dialog-and-wait-time',
+      },
+      {
+        type: 'fix',
+        title: 'Remote Config getters return your default for a missing key',
+        body:
+          'getRemoteBoolean, getRemoteInt, getRemoteLong and getRemoteDouble returned false or 0 for a key Firebase had no value for, hiding the default you passed. They now fall back to it.',
+        to: '/xml-sdk/remote-config#custom-non-ad-keys',
+      },
+    ],
+    headsUp: {
+      title: 'Splash variant numbers moved',
+      body:
+        'The old variants 1, 2 and 3 (button + banner, button + native, button only) are now 3, 4 and 5. A Firebase value that is not changed keeps parsing but shows a different screen: an old 1 becomes direct + banner with no Get Started button. Update first_launch_get_started_variant and second_launch_get_started_variant, and the when in your splash.',
+      to: '/xml-sdk/overview#upgrading-from-212',
+    },
+  },
+  {
+    version: '2.1.3',
+    date: '2026-11-19',
+    nextGen: '1.7.0',
+    summary:
+      'Next-Gen SDK 1.7.0, richer ad analytics, a reworked consent API, and consent that now decides whether ads start.',
+    changes: [
+      {
+        type: 'dependency',
+        title: 'Next-Gen SDK 1.5.0 \u2192 1.7.0, UMP 4.0.0',
+        body:
+          'Google\'s ads SDK moves to 1.7.0 and the consent library to 4.0.0. The standard mediation adapters were refreshed to match, and Meta Audience Network is now one of them.',
+        to: '/xml-sdk/getting-started#standard-mediation-networks',
+      },
+      {
+        type: 'new',
+        title: 'Ad analytics: one event per action',
+        body:
+          'ad_loaded, ad_failed, ad_shown, ad_impression, ad_clicked and ad_dismissed, each with ad_format, ad_placement, ad_point, screen and ad_unit_id. The old event names are still logged for now.',
+        to: '/xml-sdk/analytics-consent#ad-events',
+      },
+      {
+        type: 'improved',
+        title: 'Consent gates ads initialization',
+        body:
+          'When the startup flow ran its consent step, initializeAds() starts the ads SDK only if consent allows ad requests, and reports onInitializationFailed otherwise. showPrivacyOptionsForm starts ads later if the user changes their mind. The flow itself still always completes.',
+        to: '/xml-sdk/startup-flow#consent-gates-ads-never-the-flow',
+      },
+      {
+        type: 'improved',
+        title: 'Consent API: two ways to show the form',
+        body:
+          'Load and show now with showGDPRConsent, or preload with preLoadConsent and show later with showPreLoadGDPRConsent. Both are supported, the preloaded form is shared across the process, and there is a Privacy settings entry.',
+        to: '/xml-sdk/analytics-consent#two-ways-to-show-the-form',
+      },
+    ],
+    headsUp: {
+      title: 'Consent can now hold ads back',
+      body:
+        'With the startup flow and setDeferAdsInit(true), initializeAds() reports onInitializationFailed when the user has not allowed ad requests. Make sure that callback continues your flow, and add a Privacy settings entry.',
+      to: '/xml-sdk/overview#upgrading-from-212',
+    },
+  },
   {
     version: '2.1.2',
     date: '2026-11-03',
@@ -43,7 +158,7 @@ export const RELEASES = [
         title: 'Consent never stops the ads flow',
         body:
           'Granted, declined, timed out or failed, the app carries on. The form load is capped, and a form that misses the cap is never shown late.',
-        to: '/xml-sdk/startup-flow#consent-never-stops-the-ads-flow',
+        to: '/xml-sdk/analytics-consent',
       },
       {
         type: 'new',

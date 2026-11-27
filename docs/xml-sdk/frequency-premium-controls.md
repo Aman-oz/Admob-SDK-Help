@@ -92,7 +92,13 @@ know what's actually being configured:
 | `nativeAdRefreshTime` | `0` | `setNativeAdRefreshTime` (milliseconds); Remote Config's `native_ad_refresh_time` is in seconds |
 | `bannerAdRefreshTime` | `15000` (ms) | `setBannerAdRefreshTime`; Remote Config's `banner_ad_refresh_time` is in seconds |
 | `interstitialCounter` | `0` | `setInterstitialCounter` |
+| `interstitialLoadTimeout` | `8000` (ms) | `setInterstitialLoadTimeout`: how long `showAd` / `showAndLoadAd` / `showAdWithTimeAndCounter` wait for an interstitial that isn't ready |
 | `shouldShowResumeAd` | `true` | `setShouldShowResumeAd` |
+| `resumeAdAutoPreload` | `true` | `setResumeAdAutoPreload`; `false` loads the resume ad on return instead of in the background |
+| `resumeAdLoadTimeout` | `8000` (ms) | second argument of `setResumeAdAutoPreload` |
+| `resumeAdLoadingDialog` | `null` | `setResumeAdLoadingDialog`; `null` shows no dialog |
+| `resumeAdDialogDelay` | `1000` (ms) | second argument of `setResumeAdLoadingDialog` |
+| `resumeAdExcludedActivities` | empty | `setResumeAdExcludedActivities`: screens that never get a resume ad |
 | `appOpenAdStartId` | `""` | `setAppOpenAdStartId` |
 | `appOpenAdResumeId` | `""` | `setAppOpenAdResumeId` |
 | `isSplash` | `false` | `setSplash` |

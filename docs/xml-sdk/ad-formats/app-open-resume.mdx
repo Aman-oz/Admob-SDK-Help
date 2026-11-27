@@ -120,10 +120,46 @@ adMobManager.appOpenAdLoader.loadResumeAd(this, null);
 </TabItem>
 </Tabs>
 
-To suppress the resume ad on a specific screen (e.g. a payment or in-app
-purchase flow you don't want interrupted), reuse the same `isSplash` flag —
-turn it on entering that screen and off in `onDestroy`, exactly like the
-splash pattern above.
+To suppress the resume ad on a specific screen, list it once with
+[`setResumeAdExcludedActivities`](#resume-ad-options) — no per-screen flag to
+remember to turn off. The `isSplash` flag still works for a screen that is
+excluded only while something is happening on it.
+
+### Resume ad options
+
+:::info[Added in 2.1.10]
+All four are optional. Defaults keep the original behavior: preload when the app goes
+to the background and show it on return.
+:::
+
+```kotlin
+adMobManager
+    // Screens that never get a resume ad: splash, onboarding, paywall, payment...
+    .setResumeAdExcludedActivities(
+        SplashActivity::class.java, OnboardingActivity::class.java, PaywallActivity::class.java
+    )
+    // Same loading overlay the interstitials use, before the resume ad. null = none (default).
+    .setResumeAdLoadingDialog(LoadingDialogModel(text = "Welcome back"), delayMillis = 1_000L)
+    // Stop preloading in the background; load and show on return instead.
+    .setResumeAdAutoPreload(enabled = false, loadTimeoutMillis = 8_000L)
+```
+
+| Setter | Default | What it does |
+|---|---|---|
+| `setResumeAdExcludedActivities(vararg Class<out Activity>)` | none | The resume ad is never shown on these screens, and nothing is preloaded while one is in front |
+| `setResumeAdLoadingDialog(model, delayMillis)` | `null`, `1000` | A full-screen dialog before the ad. With a preloaded ad it stays up for `delayMillis`; when the ad is loaded on return, it stays up while loading. Pass `null` for none |
+| `setResumeAdAutoPreload(enabled, loadTimeoutMillis)` | `true`, `8000` | `true` preloads when the app goes to the background. `false` loads nothing in the background and loads-then-shows on return, only if the resume delay was met |
+| `setOpenAdResumeTime(seconds)` | `5` | Unchanged: the shortest time in the background before a resume ad is allowed |
+
+**What happens on return, by default.** If the resume delay has passed and an ad was
+preloaded, it is shown (after the dialog, if you set one). If **no ad is ready** — the
+preload failed, or is still running — the SDK now **loads one and shows it** within
+`loadTimeoutMillis`; on timeout the user simply continues, and a late ad stays buffered for
+the next return. Before `2.1.10`, a missing preload meant no ad that time. Going back to the
+background while a dialog or load is pending cancels it.
+
+Resume ads are still skipped on the splash (`isSplash`), while `setShouldShowResumeAd(false)`,
+for premium users, and while a Remote Config placement is disabled.
 
 ## Full API
 
@@ -161,6 +197,9 @@ activity itself via the lifecycle observer.
 | `setOpenAdResumeTime(seconds)` | `openAdResumeTime` | `5` |
 | `setShouldShowResumeAd(bool)` | `shouldShowResumeAd` | `true` |
 | `setSplash(bool)` | `isSplash` | `false` |
+| `setResumeAdAutoPreload(enabled, loadTimeoutMillis)` | `resumeAdAutoPreload`, `resumeAdLoadTimeout` | `true`, `8000` |
+| `setResumeAdLoadingDialog(model, delayMillis)` | `resumeAdLoadingDialog`, `resumeAdDialogDelay` | `null`, `1000` |
+| `setResumeAdExcludedActivities(...)` | `resumeAdExcludedActivities` | empty |
 
 If you're on [Remote Config](/xml-sdk/remote-config), the `app_open` and
 `app_open_resume` placement `enable` flags gate loading/showing automatically

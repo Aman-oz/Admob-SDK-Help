@@ -17,34 +17,79 @@ analytics.sendAnalytics("action detail", "action name")
 
 `AdsAnalytics` (package `domain.analytics` on this line — moved from
 `domain.apps_flyer` on the legacy line, and AppsFlyer itself is **not** a
-dependency here) logs the standard ad lifecycle events automatically from
-inside each loader:
+dependency here) reports impression-level **revenue** from each format's
+`onAdPaid(AdValue)` callback automatically. The ad lifecycle events below are logged
+by the loaders themselves; you don't wire any of it up.
 
-| Event | Fires when |
+### Ad events
+
+The Firebase **event name is the action**, and the **parameters say where it happened**.
+
+| Format | Events logged |
 |---|---|
-| `ad_loaded` | An ad finishes loading successfully |
-| `ad_shown` | An ad is displayed |
-| `ad_clicked` | The user taps the ad |
-| `ad_dismissed` | A fullscreen ad is closed |
-| `ad_failed` | Load or show fails |
-| `showing_ad` | Just before display, for funnels that need the "about to show" moment separate from "shown" |
+| Banner | `ad_loaded`, `ad_failed`, `ad_impression`, `ad_clicked` |
+| Interstitial | `ad_loaded`, `ad_failed`, `ad_shown`, `ad_dismissed`, `ad_clicked` |
+| Native | `ad_loaded`, `ad_failed`, `ad_shown` (on impression), `ad_clicked` |
+| Rewarded | `ad_loaded`, `ad_failed`, `ad_shown`, `ad_dismissed`, `ad_clicked` |
+| App open (start and resume) | `ad_shown`, `ad_dismissed` |
 
-Impression-level **revenue** arrives separately, via each format's
-`onAdPaid(AdValue)` callback inside the SDK — not something you need to wire
-up yourself, it's already logged alongside the events above.
+Every one of them carries these parameters:
+
+| Parameter | Value |
+|---|---|
+| `ad_format` | `banner`, `interstitial`, `native`, `rewarded` or `app_open` |
+| `ad_placement` | The Remote Config placement key, e.g. `home_banner`. App open uses `app_open` and `app_open_resume` |
+| `ad_point` | The `point` you passed to the `...ForPlacement` call (trimmed and lower-cased), e.g. `after_save` |
+| `screen` | The simple class name of the screen the ad belongs to, e.g. `HomeActivity` |
+| `ad_unit_id` | The ad unit that served the event |
+| `banner_size` | Banners only: `adaptive`, `medium_rec` or `collapsable` |
+| `error_code` | `ad_failed` only: the load error code, or `TIMEOUT` when a wait ran out |
+
+**Get a per-position breakdown by passing `point` on every `...ForPlacement` call:**
+
+```kotlin
+interstitialAdLoader.showAdForPlacement(
+    activity, AdPlacementKeys.INTERNAL_APP_INTERSTITIAL, point = "after_save"
+) { }
+```
+
+- Without a `point`, `ad_point` is simply absent; `ad_placement` and `screen` are still logged.
+- The point is recorded **when the call is made**. A preloaded ad's `ad_shown` and `ad_clicked`
+  carry the point it was *shown* at, and its `ad_loaded` the point it was *loaded* at.
+- A call that passes a raw ad unit ID gets `ad_placement` only when exactly one Remote Config
+  placement owns that ID.
+- The same `point` also drives [per-point blocking](/xml-sdk/remote-config#per-point-control) — one
+  token serves both.
+
+:::tip[Register the dimensions in GA4]
+Register `ad_placement`, `ad_point`, `screen` and `ad_format` as **custom dimensions**
+(GA4 → Admin → Custom definitions) to use them in reports. They are always available in
+BigQuery without any registration.
+:::
+
+:::warning[Old event names are still logged — for now]
+Before `2.1.3` the event name was the ad type (`Interstitial_ad`, `banner_ad`,
+`banner_memrec_ad`, `banner_collapsable_ad`, `rewarded_ad`, `Native`, `OpenAd_Start`,
+`OpenAd_Resume`, …) with the action in `content_type`. Those events are **still logged
+alongside the new ones** so existing dashboards keep working, and they will be removed in a
+later release. Move your dashboards to the new events. Until then, expect roughly twice
+the event volume from ads.
+:::
 
 Filter logs by tag to see analytics + everything else the SDK logs:
 
 ```bash
 adb logcat | grep "Monetization"
+adb logcat | grep "AnalyticsTag"     # every event with its parameters
 ```
 
 ## Consent (GDPR/CCPA via UMP)
 
-:::tip[Using the startup flow? You're done]
+:::tip[Using the startup flow? You're nearly done]
 The [Startup Flow](/xml-sdk/startup-flow) runs the whole consent step for you — asks
 Google whether a form is needed, loads it under a timeout, shows it, and reports the
-outcome — and then your app carries on. Read on only if you drive consent yourself.
+outcome — and then your app carries on. Read on if you drive consent yourself, or for the
+Privacy settings entry, which every app needs.
 :::
 
 `AdsConsentManager` wraps Google's User Messaging Platform (UMP):
@@ -53,12 +98,44 @@ outcome — and then your app carries on. Read on only if you drive consent your
 val consent = AdsConsentManager(context)
 ```
 
+### Two ways to show the form
+
+| | Calls | Use when |
+|---|---|---|
+| **Load and show now** | `showGDPRConsent(activity, isTest) { error -> }` | You want the form at this moment. One call asks Google whether the user needs a form and, if so, loads and shows it |
+| **Preload, show later** | `preLoadConsent(activity, isTest)` early, then `showPreLoadGDPRConsent(activity, isTest) { ok -> }` | You want the form ready — the info *and* the form loaded in the background — and shown instantly later |
+
+Neither is deprecated; pick by when you want the form on screen.
+
+**Preload, show later** in detail:
+
+- `preLoadConsent(activity, isTest, onComplete?)` asks Google whether a form is needed and,
+  if one is required, **also loads it** and keeps it ready. It shows nothing. Calling it again
+  while a preload is running just waits for it. The optional callback gets `true` when the
+  info is updated and, if a form is required, loaded; `false` when the request or load failed.
+- The loaded form lives for the whole process and is **shared by every `AdsConsentManager`
+  instance**, so any screen can show a form that another created.
+- `showPreLoadGDPRConsent` is safe in any state:
+
+  | State when you call it | What happens |
+  |---|---|
+  | Form already preloaded | Shown instantly |
+  | Preload still running | Waits for it, then shows |
+  | Preload finished but no form was loaded (not required, or the load failed) | Google loads and shows it now, if it is required |
+  | `preLoadConsent` was never called | Does the whole `showGDPRConsent` flow |
+
+  Its callback gets `true` when nothing was needed or the user finished the form, `false`
+  when loading or showing failed or the screen was already gone. Read `canRequestAds` afterwards.
+  `isTest` only matters in the last row; otherwise the test setup was applied by `preLoadConsent`.
+
+### The pieces the startup flow uses
+
 | Member | What it does |
 |---|---|
-| `requestConsentInfo(activity, isTest) { updated -> }` | Asks Google whether this user needs a consent form (region, previous choice). Non-interactive: it shows nothing. `true` = the info was updated, `false` = the request failed. Run it **before** `showFormIfRequired`. `preLoadConsent(activity, isTest)` is the same without a callback |
+| `requestConsentInfo(activity, isTest) { updated -> }` | Asks Google whether this user needs a consent form (region, previous choice). Non-interactive. `true` = the info was updated, `false` = the request failed. Run it **before** `showFormIfRequired` |
 | `showFormIfRequired(activity, loadTimeoutMs) { outcome -> }` | Shows the form only if one is required. Loading is capped at `loadTimeoutMs`, and a form that missed the cap is **never shown late**. Once the form is on screen it isn't timed. Calls back once with a `FormOutcome` |
 | `status` | `ConsentStatus`: `UNKNOWN`, `NOT_REQUIRED`, `REQUIRED` or `OBTAINED` |
-| `canRequestAds` | Google's own answer. It can be `false` until the consent info has been requested |
+| `canRequestAds` | Google's own answer, read live. It can be `false` until the consent info has been requested |
 | `reset()` | Clears the saved consent state, for testing |
 
 `FormOutcome` values: `NOT_REQUIRED` (no form was needed), `COMPLETED` (the user
@@ -66,8 +143,7 @@ finished the form, accepting or declining), `TIMED_OUT` (the form couldn't load 
 so nothing was shown) and `FAILED`.
 
 Google's consent SDK does **not** tell you whether the user accepted or declined
-personalization. `OBTAINED` only means they completed the form; the ad SDK applies the
-stored choice by itself — personalized ads when allowed, generic ones otherwise.
+personalization. `OBTAINED` only means they completed the form.
 
 ```kotlin
 val consent = AdsConsentManager(this)
@@ -75,25 +151,39 @@ val consent = AdsConsentManager(this)
 consent.requestConsentInfo(this, isTest = false) { _ ->
     consent.showFormIfRequired(this, loadTimeoutMs = 8_000L) { outcome ->
         Log.d(TAG, "consent: $outcome status=${consent.status} canRequestAds=${consent.canRequestAds}")
-        // Carry on and initialize ads whatever the outcome.
+        // Now decide about ads — see "Order of operations" below.
     }
 }
 ```
 
 :::warning[isTest is a test switch]
-`isTest = true` resets the saved consent and forces an EEA test geography on this
-device, so the form appears on every launch. Pass it deliberately for local testing
-only. Never write `isTest = BuildConfig.DEBUG` into code that others will run: every
-debug build would reset consent each time.
+`isTest = true` resets the saved consent, forces an EEA test geography on this device and
+registers it as a UMP test device (it logs `UMP test device id: …`), so the form appears on
+every launch. Pass it deliberately for local testing only. Never write
+`isTest = BuildConfig.DEBUG` into code that others will run: every debug build would reset
+consent each time.
 :::
 
-### Older methods
+### Privacy settings entry
 
-- `showPreLoadGDPRConsent(activity, isTest) { shown -> }` still works. It loads and shows
-  the form if required, with **no timeout**. Its `isTest` parameter has no effect — to
-  use the test setup, call `preLoadConsent` / `requestConsentInfo` with `isTest = true`.
-- `showGDPRConsent(activity, isTest) { formError -> }` is **deprecated**. Use
-  `requestConsentInfo` followed by `showFormIfRequired`.
+In the EEA/UK and some US states the app must offer a way to **reopen the consent form**.
+When `isPrivacyOptionsRequired` is `true`, show a "Privacy settings" row (for example in
+Settings) and open the form from it:
+
+```kotlin
+val ads = AdMobManager.getInstance(application)
+
+if (ads.isPrivacyOptionsRequired) {
+    privacyRow.setOnClickListener {
+        ads.showPrivacyOptionsForm(this) { error -> /* null = shown and closed fine */ }
+    }
+}
+```
+
+Both exist on `AdMobManager` and on `AdsConsentManager`. The `AdMobManager` version does
+one more thing: if ads were held back by consent and the user now allows them, it
+**initializes the ads SDK right after the form closes** (see below). Valid once the
+consent info has been requested, which the startup flow does.
 
 ## Order of operations
 
@@ -105,8 +195,10 @@ Initialize ads **after** the consent step, not before: initializing also starts 
 mediation adapter. That is what `setDeferAdsInit(true)` is for — see
 [Startup Flow](/xml-sdk/startup-flow#what-setdeferadsinit-does).
 
-**Consent does not stop the ads flow.** Granted, declined, timed out or failed, the SDK
-carries on and the ad SDK applies whatever choice Google has stored. Google's guidance
-is to request ads only when `canRequestAds` is `true`; this SDK deliberately doesn't
-gate on it. If a project needs that behavior (for example after a policy review for
-EEA/UK users), check `consent.canRequestAds` yourself before step 2.
+**Consent gates ads initialization, never the flow.** When the startup flow ran its
+consent step, `initializeAds()` starts the ads SDK only if Google's `canRequestAds()` is
+`true`; otherwise it calls `onInitializationFailed` and you carry on without ads. The gate is
+skipped when the consent step was skipped or the startup flow isn't used — if you drive
+consent yourself, check `consent.canRequestAds` before step 2. Full details, including how
+ads start later after the user changes their choice, are in
+[Startup Flow → Consent gates ads, never the flow](/xml-sdk/startup-flow#consent-gates-ads-never-the-flow).
