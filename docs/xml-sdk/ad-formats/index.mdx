@@ -66,6 +66,14 @@ Pick a format below for its exact method signatures and when to reach for it.
   [Full guide →](/xml-sdk/ad-formats/native)
 </AdFormatHero>
 
+## eCPM floors apply to every format
+
+:::info[Added in 2.1.12]
+Any placement can list up to three ad units with different eCPM floors (`adId_high`, `adId_medium`,
+`adId`). Every format below tries them high → medium → standard and uses the first that fills. You
+don't change any code: the `...ForPlacement` calls do it. See [eCPM Floors](/xml-sdk/ecpm-floors).
+:::
+
 ## Quick picker
 
 | I want to... | Use |

@@ -11,7 +11,7 @@ splash → onboarding → main navigation flow.
 It exists so that pattern lives in **one place** instead of being re-implemented
 (and drifting) app by app.
 
-This site documents the **Next-Gen line** — the current `2.1.10` release,
+This site documents the **Next-Gen line** — the current `2.1.12` release,
 built on Google's [GMA Next-Gen SDK](https://developers.google.com/ad-manager/mobile-ads-sdk/android/next-gen)
 (`com.google.android.libraries.ads.mobile.sdk:ads-mobile-sdk`, currently
 **`1.7.0`**) rather than the legacy `com.google.android.gms:play-services-ads`.
@@ -82,6 +82,7 @@ reimplementing ad caching.
 | Navigation | `NavigationFlowManager`, `NavigationHost` | `domain.navigation` |
 | Startup flow | `StartupFlow`, `StartupOptions`, `StartupResult` | `domain.startup` |
 | In-app updates | `AppUpdateController`, `AppUpdateUiModel` | `domain.app_update` |
+| eCPM floors | `FloorWaterfall`, `FloorCooldown`, `AdUnitChain` | `domain.utils.floor` |
 | Consent (UMP) | `AdsConsentManager` | `domain.consent` |
 | Analytics | `AdsAnalytics`, `AnalyticsManager` | `domain.analytics`, `domain.utils` |
 
@@ -106,9 +107,58 @@ first:
    initialized until your app does it — normally in the startup callback, whatever
    the consent result. See [Startup Flow](/xml-sdk/startup-flow#what-setdeferadsinit-does).
 
+## What's new in 2.1.12
+
+Same Next-Gen SDK (`1.7.0`) as `2.1.10` and `2.1.11`. Nothing needs to change in your code.
+
+| Change | Details |
+|---|---|
+| **eCPM floors for every placement** | Each placement can have a high, a medium and a standard ad unit (`adId_high`, `adId_medium`, `adId`). Every load tries them in that order and uses the first that fills. A floor that keeps failing is skipped for a while (`floor_fail_limit`, `floor_cooldown_min`). Works in all five formats with no code change — see [eCPM Floors](/xml-sdk/ecpm-floors) |
+| **Ad configuration in four smaller JSONs** | The debug block, the release block, and a native ad design for each can now be separate Firebase parameters, each with its own in-app default file. The combined `ad_configuration` still works, and each piece falls back on its own — see [Remote Config → Split parameters](/xml-sdk/remote-config#split-parameters-four-smaller-jsons) |
+| **`ads_enabled` can be undone** | The kill switch is tracked apart from the user's premium status and re-read on every config apply, so setting it back to `true` brings ads back without a restart — see [Frequency & Premium Controls](/xml-sdk/frequency-premium-controls) |
+| **Floor analytics** | New `ad_floor` parameter on every ad event and on revenue, and a new `ad_floor_failed` event — see [Analytics & Consent](/xml-sdk/analytics-consent#ad-events) |
+| **Small API additions** | `adIdsFor(key)`, `interstitialAdLoader.destroyForPlacement(key)` and `appOpenAdLoader.loadAppOpenAd(context, timeoutMillis) { }` |
+
+### Upgrading from 2.1.11
+
+Bump the version number. Nothing changes until you add floor keys or split parameters, with one
+exception to check:
+
+1. **`isPremium` now includes the `ads_enabled` kill switch separately.** It still reads `true` while
+   `ads_enabled` is `false`, but `isPremium = false` no longer clears it, and a later config with `true` turns ads
+   back on. If your code sets `isPremium = false` to override a remote `ads_enabled: false`, it no longer does.
+2. **Keep the combined `ad_configuration` published** if you move to split parameters, until every app
+   version older than `2.1.12` is gone: older versions never read the split ones.
+3. **Adding floors?** Fill `adId` as well (the safety net), then read the `AdFloors` Logcat lines in a debug
+   build before shipping — see [eCPM Floors → Setting it up](/xml-sdk/ecpm-floors#setting-it-up).
+
+## What's new in 2.1.11
+
+Same Next-Gen SDK (`1.7.0`) as `2.1.10`. Nothing here is breaking.
+
+| Change | Details |
+|---|---|
+| **Premium screen in place of an interstitial** | Every Nth `showAdWithTimeAndCounter` interstitial can open your premium screen instead, and optionally also when the ad can't be shown. Three Remote Config keys control it (`inter_premium_every_n`, `inter_premium_on_ad_fail`, `inter_premium_max_per_session`), and the app says which screen to open with `setInterstitialPremiumLauncher`. Off by default — see [Frequency & Premium Controls](/xml-sdk/frequency-premium-controls#premium-screen-in-place-of-an-interstitial) |
+| **Interstitial stuck after one failure — fixed** | One failed load (no fill, a network blip) used to leave the ad unit marked "already loading" for the rest of the process, so it never requested another interstitial. A failure now releases the unit so the next call retries, and a show that is waiting stops at once instead of holding its dialog until the timeout — see [Troubleshooting](/xml-sdk/troubleshooting#interstitials-stop-loading-after-one-failed-request) |
+| **Fuller analytics** | New `ad_failed_to_show`; app open now logs `ad_loaded`, `ad_failed` and `ad_clicked`; native logs `ad_impression`; revenue events carry placement, point and screen, and the ad's own currency — see [Analytics & Consent](/xml-sdk/analytics-consent#ad-events) |
+
+### Upgrading from 2.1.10
+
+Bump the version number. Nothing changes until you opt in to the premium slot, with two
+exceptions in your analytics:
+
+1. **Native ads log `ad_impression`, not `ad_shown`.** Move any report or audience that counted native
+   `ad_shown` to `ad_impression` (banners already used it). The old event name still
+   arrives for now.
+2. **`ad_revenue_sdk` has more parameters** (`ad_placement`, `ad_point`, `screen`, `ad_unit_id`),
+   and `currency` is now the one the ad reports instead of always `USD`. The `value` is unchanged.
+
+To use the premium slot, set the launcher in `Application.onCreate` and add the three keys to your
+`ad_configuration` — see the [Frequency & Premium Controls](/xml-sdk/frequency-premium-controls#premium-screen-in-place-of-an-interstitial) page.
+
 ## What's new in 2.1.10
 
-Everything since `2.1.2`, which covered the startup flow, in-app updates, journey-list
+Everything from `2.1.3` to `2.1.10`. `2.1.2` covered the startup flow, in-app updates, journey-list
 navigation and banner caching. Older versions are in the [release notes](/changelog).
 
 | Change | Details |

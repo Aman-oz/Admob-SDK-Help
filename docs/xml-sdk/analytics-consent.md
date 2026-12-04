@@ -28,10 +28,14 @@ The Firebase **event name is the action**, and the **parameters say where it hap
 | Format | Events logged |
 |---|---|
 | Banner | `ad_loaded`, `ad_failed`, `ad_impression`, `ad_clicked` |
-| Interstitial | `ad_loaded`, `ad_failed`, `ad_shown`, `ad_dismissed`, `ad_clicked` |
-| Native | `ad_loaded`, `ad_failed`, `ad_shown` (on impression), `ad_clicked` |
-| Rewarded | `ad_loaded`, `ad_failed`, `ad_shown`, `ad_dismissed`, `ad_clicked` |
-| App open (start and resume) | `ad_shown`, `ad_dismissed` |
+| Interstitial | `ad_loaded`, `ad_failed`, `ad_failed_to_show`, `ad_shown`, `ad_dismissed`, `ad_clicked` |
+| Native | `ad_loaded`, `ad_failed`, `ad_impression`, `ad_clicked` |
+| Rewarded | `ad_loaded`, `ad_failed`, `ad_failed_to_show`, `ad_shown`, `ad_dismissed`, `ad_clicked` |
+| App open (start and resume) | `ad_loaded`, `ad_failed`, `ad_failed_to_show`, `ad_shown`, `ad_dismissed`, `ad_clicked` |
+
+`ad_failed` means the ad didn't **load**. With [eCPM floors](/xml-sdk/ecpm-floors), it means **every** floor
+failed, and `ad_floor_failed` marks one floor that failed while a lower floor is still tried. `ad_failed_to_show` means a loaded full-screen ad was
+refused at **show** time, so you can tell supply problems from display problems.
 
 Every one of them carries these parameters:
 
@@ -43,7 +47,8 @@ Every one of them carries these parameters:
 | `screen` | The simple class name of the screen the ad belongs to, e.g. `HomeActivity` |
 | `ad_unit_id` | The ad unit that served the event |
 | `banner_size` | Banners only: `adaptive`, `medium_rec` or `collapsable` |
-| `error_code` | `ad_failed` only: the load error code, or `TIMEOUT` when a wait ran out |
+| `error_code` | `ad_failed`, `ad_floor_failed` and `ad_failed_to_show` only: the error code, or `TIMEOUT` when a wait ran out |
+| `ad_floor` | `high`, `medium` or `standard`: the [eCPM floor](/xml-sdk/ecpm-floors#analytics) of the ad unit. Events not tied to one ad unit's load or show, such as `inter_premium_shown`, don't carry it |
 
 **Get a per-position breakdown by passing `point` on every `...ForPlacement` call:**
 
@@ -66,6 +71,32 @@ Register `ad_placement`, `ad_point`, `screen` and `ad_format` as **custom dimens
 (GA4 → Admin → Custom definitions) to use them in reports. They are always available in
 BigQuery without any registration.
 :::
+
+### Revenue
+
+Every paid impression also logs **`ad_revenue_sdk`**, tagged like the other ad events so you can split
+revenue by where the ad was called:
+
+| Parameter | Value |
+|---|---|
+| `value` | The impression revenue, in the ad's currency (micros divided by 1,000,000) |
+| `currency` | The currency the ad reports; `USD` only if the SDK gives none |
+| `ad_format` | The **older label** — `Interstitial`, `Rewarded`, `OpenAd_Start`, `OpenAd_Resume`, and the native and banner labels — so existing dashboards keep working. It is not the lower-case value the other events use |
+| `ad_placement`, `ad_point`, `screen`, `ad_unit_id` | Same meaning as above |
+
+:::info[Changed in 2.1.11]
+Before `2.1.11`, `ad_revenue_sdk` carried only `value`, `currency` and `ad_format`, and `currency`
+was always `USD` whatever the ad reported. The placement, point, screen and ad unit are new, and the
+currency is now the ad's own. Native ads also now log **`ad_impression`** where `2.1.3` to `2.1.10`
+logged `ad_shown`; move any native report or audience to the new name.
+:::
+
+### Premium screen event
+
+When the SDK opens your premium screen in place of an interstitial
+([Frequency & Premium Controls](/xml-sdk/frequency-premium-controls#premium-screen-in-place-of-an-interstitial)),
+it logs **`inter_premium_shown`** with the ad parameters above and `reason`: `slot` (it was this
+call's turn) or `ad_unavailable` (the ad couldn't be shown).
 
 :::warning[Old event names are still logged — for now]
 Before `2.1.3` the event name was the ad type (`Interstitial_ad`, `banner_ad`,

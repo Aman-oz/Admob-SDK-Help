@@ -42,7 +42,7 @@ Then in the app module:
 
 ```kotlin title="app/build.gradle.kts"
 dependencies {
-    implementation("com.ozi.admob:ads:2.1.10") // check the latest published version with your lead
+    implementation("com.ozi.admob:ads:2.1.12") // check the latest published version with your lead
 }
 ```
 
@@ -70,7 +70,7 @@ configurations.configureEach {
 
 ### Which Next-Gen SDK version this pulls in
 
-`com.ozi.admob:ads:2.1.10` depends on Google's
+`com.ozi.admob:ads:2.1.12` depends on Google's
 `com.google.android.libraries.ads.mobile.sdk:ads-mobile-sdk:1.7.0` — that's
 the actual ad-serving SDK underneath this facade (it was `1.5.0` in `2.1.2`).
 You don't declare it yourself (it comes in transitively via `api(...)` in the
@@ -236,7 +236,7 @@ class MyApplication : Application() {
                 appId = "ca-app-pub-XXXXXXXX~YYYYYYYY", // same value as the manifest entry
                 isDebug = BuildConfig.DEBUG,
                 defaults = RemoteConfigDefaults.Companion.Builder()
-                    .setAdConfigurationAsset(this, "default_ad_configuration.json")
+                    .setAdConfigurationAsset(this, "default_ad_configuration.json")  // or the four split files: see Remote Config → Split parameters
                     .setNavigationConfigurationAsset(this, "default_navigation_configuration.json")
                     .build()
             )

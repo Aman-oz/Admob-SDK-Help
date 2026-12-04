@@ -26,6 +26,23 @@ title: Troubleshooting
 - Not preloaded yet: `showAd` / `showAndLoadAd` / `showAdWithTimeAndCounter` wait up to `interstitialLoadTimeout` (8 s by default). Lower it with `setInterstitialLoadTimeout`, or preload earlier
 - Before `2.1.10`, `showAd` and `showAdWithTimeAndCounter` ignored `dialogTimeout` and `dialogModel` when they had to load the ad, so a custom dialog was missing. Update the SDK
 
+#### Interstitials stop loading after one failed request
+- Fixed in `2.1.11`. Before it, one failed preload (no fill, a network blip) left that ad unit marked "already loading" for the rest of the process, so no later `loadAd` or `show*` call ever sent another request, and a waiting `showAd` held its dialog until `interstitialLoadTimeout`. Update the SDK
+- A show that is waiting for the preload now ends as soon as the preload fails; Logcat says `preload failed while waiting for …`
+- If it still never loads, the failure is real (no fill, the placement is disabled, an invalid ad unit ID). Look for `Failed to preload` and `ad_failed` with its `error_code`
+
+#### The premium screen doesn't open in place of an interstitial
+Filter Logcat for `Monetization :- Premium slot`. It prints the reason every call:
+- `Premium slot OFF: inter_premium_every_n=0` — the key is `0` or missing in the active block (`debug_` or `release_ad_configuration`, depending on the build)
+- `launcher=NOT SET (call setInterstitialPremiumLauncher)` — the app never set the launcher. Set it in `Application.onCreate`
+- No `Premium slot #…` line at all — the call never reached the slot. `showAdWithTimeAndCounter` is the only method that counts slots, and it returns earlier for premium users, with no network, or when the counter and time rules block it
+- `Premium slot skipped: no premium screen Intent (needs an explicit class)` — the launcher returned `null`, or an Intent with no class. Use `Intent(activity, PremiumActivity::class.java)`
+- `shown N/N` with the cap reached — `inter_premium_max_per_session` (default `2`) stops it for the rest of the process. `0` removes the cap
+
+#### The premium screen opens, but the flow never continues
+- The SDK continues when the premium Activity is **destroyed by `finish()`**. Closing it by starting another Activity over it, or leaving it running, never completes the call. When opened by the SDK, just `finish()`
+- A premium Activity that handles its own close through a navigation journey should skip that when `EXTRA_FROM_AD_SLOT` (or your own extra) is set
+
 #### Native ad not loading
 - Layout is missing `ad_media`, or another required ID doesn't match exactly — see [Native Ads](/xml-sdk/ad-formats/native)
 - Root tag / `MediaView` still point at the legacy `com.google.android.gms.ads.nativead` package instead of `com.google.android.libraries.ads.mobile.sdk.nativead`
@@ -102,13 +119,35 @@ title: Troubleshooting
 - Your `NavigationHost` didn't call the continuation. `showInterstitial` and `showAppOpenAd` must call `onComplete` in every case — shown, skipped, failed, premium
 - The interstitial is disabled or blocked: the placement's `enable` is `false`, or the step's point (`before_main`, `close_premium`, …) is in its `points` block-list. The continuation must still run
 
+#### A higher floor never fills, or the standard floor always wins
+Filter Logcat for `AdFloors`. The last line of each load lists every tier, for example
+`high=failed (3) | medium=not configured | standard=LOADED`:
+- `not configured` / `disabled` / `invalid id` — the floor isn't in the chain. Check the key (`adId_high`, not `adIdHigh`), `adId_high_enable`, and that the ID starts with `ca-app-pub-` and contains `/`
+- `same id as a higher floor` — the same ID is listed twice in the placement; it counts once
+- `failed (3)` or another code — the ad unit really didn't fill (a new unit, an unavailable floor, a typo in the ID). Compare with `ad_floor_failed` in analytics
+- `cooling down 8m` — the floor failed `floor_fail_limit` times in a row and is skipped until the minutes run out, or until the app restarts. Raise `floor_fail_limit` or set it to `0` while testing
+- `not reached, timed out` — a load-and-show call ran out of time before this floor. Give the floor `adId_high_extra_sec`, or raise the call's timeout
+- The standard floor wins whenever it was **already loaded**: the SDK shows a loaded lower-floor ad rather than re-asking a higher one. The next load after a show starts from the top again
+
+#### My split parameters aren't being used
+- Logcat prints `pieces:` after a fetch and in `logAdConfiguration`. `REMOTE split` or `REMOTE design param` means Firebase delivered it; `DEFAULT split` or `BUNDLED combined` means the SDK used an in-app default
+- A piece falls back when its value is empty or **malformed JSON**: look for a warning like `… is not valid JSON … — ignored`
+- The parameter name doesn't match: the defaults are `<configKey>_debug`, `<configKey>_release`, `remote_config_native_design_debug` and `remote_config_native_design_release`, unless the app renamed them with `setSplitAdConfigurationKeys`. The warning `No ad configuration was delivered by Firebase` lists the names the SDK looked for
+- The split value is wrapped in `debug_ad_configuration`. It must be the block's **content**, not the block
+- The app is on `2.1.11` or older, which reads only the combined parameter
+- A debug build reads only the debug pieces and a release build only the release ones
+
+#### Ads stay off (or came back) after `ads_enabled` changed
+- `ads_enabled: false` makes `AdMobManager.isPremium` read `true`; Logcat says `ads_enabled=false — ads disabled by the ad config`. It is separate from the user's premium status, so `isPremium = false` in code does not override it
+- Since `2.1.12` it is re-read on **every** config apply: set it back to `true` in the console and publish, and ads return at the next fetch without a restart. On `2.1.11` and older it stayed off until the app was restarted
+
 #### Remote Config values look stale
 - Release builds cache Remote Config for 12h — uninstall/reinstall or wait out the cache during testing; debug builds fetch instantly (0s interval)
 - Confirm you bumped `config_version` in the JSON and re-published in the Firebase console — it's the fastest way to confirm a fetch actually picked up your change
-- Malformed JSON in the console makes the SDK fall back to the bundled default silently — check Logcat for a parse warning, fix, and re-publish
+- Malformed JSON in the console makes the SDK fall back to the bundled default silently — check Logcat for a parse warning, fix, and re-publish. With [split parameters](/xml-sdk/remote-config#split-parameters-four-smaller-jsons) only the malformed piece falls back, and the `pieces:` log line shows which
 
 #### A placement resolves to an empty ad ID
-- The key is missing from that environment block (`debug_ad_configuration` / `release_ad_configuration`), or its `enable` is `false` — check with `mgr.isEnabled(key)` before loading
+- The key is missing from that environment block (`debug_ad_configuration` / `release_ad_configuration`), or its `enable` is `false`, or every one of its floors is disabled or has a malformed ID — check with `mgr.isEnabled(key)` before loading
 - It works from one screen but not another — that call site's `point` is probably listed in the placement's `points` block-list; check the `AdPoints` Logcat tag or `mgr.isEnabled(key, point)`
 
 ## Logs

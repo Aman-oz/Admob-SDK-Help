@@ -153,6 +153,25 @@ reports `false` when disabled, but every `show*/loadAndShow*ForPlacement`
 variant reports **`true`** so navigation still proceeds. Full table in
 [Remote Config](/xml-sdk/remote-config#disabled-placement-callback-semantics).
 
+### Premium screen instead of an ad
+
+:::info[Added in 2.1.11]
+`showAdWithTimeAndCounter` can open your premium screen in place of every Nth interstitial, and
+when the ad can't be shown. It is controlled by `inter_premium_every_n`, `inter_premium_on_ad_fail`
+and `inter_premium_max_per_session` in Remote Config, plus `setInterstitialPremiumLauncher` in the
+app. Your callback runs after the premium screen closes, as after an ad. Off by default — full
+details in [Frequency & Premium Controls](/xml-sdk/frequency-premium-controls#premium-screen-in-place-of-an-interstitial).
+:::
+
+### eCPM floors
+
+:::info[Added in 2.1.12]
+A placement can have a high, a medium and a standard ad unit. `loadAd...`, `show...` and `loadAndShow...`
+try them in that order, and `isAdLoadedForPlacement` is true when any floor has an ad ready. Nothing
+changes in your calls — see [eCPM Floors](/xml-sdk/ecpm-floors). To clear everything a placement has
+loaded and stop its preloads on every floor, call `destroyForPlacement(placementKey)`.
+:::
+
 ## Full API
 
 ```kotlin
@@ -163,6 +182,7 @@ fun showAndLoadAdForPlacement(activity: Activity, placementKey: String, showDial
 fun showAdWithTimeAndCounterForPlacement(activity: Activity, placementKey: String, showDialog: Boolean = false, dialogTimeout: Long = 0L, dialogModel: LoadingDialogModel? = LoadingDialogModel(), showForcefully: Boolean = false, point: String? = null, onSuccessListener: OnSuccessListener<Boolean>? = null)
 fun loadAndShowAdForPlacement(activity: Activity, placementKey: String, showDialog: Boolean = true, dialogTimeout: Long = 0L, dialogModel: LoadingDialogModel? = LoadingDialogModel(), timeoutMillis: Long = 0L, point: String? = null, onSuccessListener: OnSuccessListener<Boolean>? = null, onAdLoadedListener: OnSuccessListener<Boolean>? = null)
 fun isAdLoadedForPlacement(placementKey: String, point: String? = null): Boolean
+fun destroyForPlacement(placementKey: String)
 ```
 
 `showDialog = true` shows the shared `LoadingDialog` (a blocking spinner) while
@@ -191,6 +211,7 @@ used.
 ## Gotchas
 
 - **`loadAdForPlacement`/`showAdForPlacement` and `loadAndShowAdForPlacement` are fully independent** — loading via one doesn't make `isAdLoadedForPlacement` true for the other's flow. Pick one pattern per call site.
+- **A failed load no longer blocks the next one.** Before `2.1.11`, one failed preload (no fill, a network blip) left the ad unit marked "already loading" for the rest of the process, so it never requested another interstitial. A failure now releases the unit; the next `loadAd` or `show*` call sends a fresh request. A show that is waiting for the preload also stops as soon as it fails, instead of holding its dialog until `interstitialLoadTimeout`
 - **`resetFrequencyCap()`** clears the counter/time state if you need to force a fresh pacing cycle (e.g. after a premium purchase is refunded).
 - Always act on the callback (`onSuccessListener`) to continue navigation — never assume the ad showed.
 - Give each call site its own `point` string (the sample app uses ones like `"btn_load_inter_ad"`, `"load_and_show_inter_ad"`) so a placement can be selectively blocked later without a code change — see [Remote Config → Per-point control](/xml-sdk/remote-config#per-point-control).

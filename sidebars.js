@@ -28,6 +28,7 @@ const sidebars = {
       ],
     },
     'xml-sdk/remote-config',
+    'xml-sdk/ecpm-floors',
     'xml-sdk/navigation-configuration',
     'xml-sdk/analytics-consent',
     'xml-sdk/frequency-premium-controls',

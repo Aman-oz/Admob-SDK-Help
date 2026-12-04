@@ -4,8 +4,8 @@
  *
  * Add a new release at the TOP of RELEASES; the popup then reappears once for
  * everyone because it keys off the latest version string. Entries come from
- * the SDK repo's tagged releases (v2.0.1, v2.0.2, v2.0.4, v2.0.5, v2.1.2, v2.1.3) and
- * the current build. Versions that were never tagged are not listed on their own:
+ * the SDK repo's tagged releases (v2.0.1, v2.0.2, v2.0.4, v2.0.5, v2.1.2, v2.1.3,
+ * v2.1.10, v2.1.11) and the current 2.1.12 build. Versions that were never tagged are not listed on their own:
  * 2.1.2 below covers everything since v2.0.5 (including 2.1.0-rc1 and 2.1.1), and
  * 2.1.10 covers everything since v2.1.3 (2.1.4 to 2.1.9 were interim builds).
  */
@@ -18,6 +18,99 @@ export const CHANGE_TYPES = {
 };
 
 export const RELEASES = [
+  {
+    version: '2.1.12',
+    date: '2026-12-04',
+    nextGen: '1.7.0',
+    summary:
+      'eCPM floors for every ad placement, the ad configuration split into four smaller Firebase parameters, and an ads_enabled switch that can be turned back on.',
+    changes: [
+      {
+        type: 'new',
+        title: 'eCPM floors: high, medium, standard',
+        body:
+          'Each placement can list up to three ad units (adId_high, adId_medium, adId). Every load tries them in that order and uses the first that fills; a floor that keeps failing is skipped for floor_cooldown_min. Works for every format with no code change.',
+        to: '/xml-sdk/ecpm-floors',
+      },
+      {
+        type: 'new',
+        title: 'Ad configuration split into four parameters',
+        body:
+          'The debug block, the release block, and a native ad design for each can be separate Firebase parameters with their own in-app defaults. The combined ad_configuration still works, each piece falls back on its own, and apps sharing a Firebase project can rename the parameters.',
+        to: '/xml-sdk/remote-config#split-parameters-four-smaller-jsons',
+      },
+      {
+        type: 'improved',
+        title: 'ads_enabled can be turned back on',
+        body:
+          'The remote kill switch is tracked apart from the user\'s premium status and re-read on every config apply, so a later config with ads_enabled true brings ads back without a restart.',
+        to: '/xml-sdk/frequency-premium-controls',
+      },
+      {
+        type: 'new',
+        title: 'ad_floor parameter and ad_floor_failed event',
+        body:
+          'Every ad event, revenue included, carries ad_floor (high, medium or standard). ad_floor_failed marks a floor that failed while a lower one is tried; ad_failed now means every floor failed.',
+        to: '/xml-sdk/analytics-consent#ad-events',
+      },
+      {
+        type: 'new',
+        title: 'adIdsFor, destroyForPlacement and a timed loadAppOpenAd',
+        body:
+          'adIdsFor(key) lists a placement\'s floors, destroyForPlacement(key) clears an interstitial placement on every floor, and loadAppOpenAd(context, timeoutMillis) gives the splash waterfall one deadline.',
+        to: '/xml-sdk/ecpm-floors#what-changes-in-your-code',
+      },
+    ],
+    headsUp: {
+      title: 'Older apps only read the combined parameter',
+      body:
+        'If you move to the split parameters, keep the combined ad_configuration published until every app older than 2.1.12 is gone. Also, isPremium = false no longer overrides a remote ads_enabled: false.',
+      to: '/xml-sdk/overview#upgrading-from-2111',
+    },
+  },
+  {
+    version: '2.1.11',
+    date: '2026-11-28',
+    nextGen: '1.7.0',
+    summary:
+      'Open the premium screen in place of some interstitials from Remote Config, a fix for interstitials that stopped loading after one failed request, and fuller ad analytics.',
+    changes: [
+      {
+        type: 'new',
+        title: 'Premium screen in place of an interstitial',
+        body:
+          'Every Nth showAdWithTimeAndCounter can open your premium screen instead of the ad, and optionally also when the ad cannot be shown. Controlled by inter_premium_every_n, inter_premium_on_ad_fail and inter_premium_max_per_session, plus setInterstitialPremiumLauncher in the app. Off by default.',
+        to: '/xml-sdk/frequency-premium-controls#premium-screen-in-place-of-an-interstitial',
+      },
+      {
+        type: 'fix',
+        title: 'Interstitials no longer stop loading after one failure',
+        body:
+          'One failed preload (no fill, a network blip) left the ad unit marked as loading for the rest of the process, so it never requested another interstitial. A failure now releases the unit, and a show that is waiting stops at once instead of holding its dialog until the timeout.',
+        to: '/xml-sdk/troubleshooting#interstitials-stop-loading-after-one-failed-request',
+      },
+      {
+        type: 'improved',
+        title: 'Fuller ad analytics',
+        body:
+          'New ad_failed_to_show for full-screen ads, and app open now logs ad_loaded, ad_failed and ad_clicked. ad_revenue_sdk carries placement, point and screen, and the ad\'s own currency instead of always USD. Native ads log ad_impression instead of ad_shown.',
+        to: '/xml-sdk/analytics-consent#ad-events',
+      },
+      {
+        type: 'new',
+        title: 'inter_premium_shown event',
+        body:
+          'Logged whenever the premium screen opens in place of an interstitial, with the usual ad parameters and a reason of slot or ad_unavailable.',
+        to: '/xml-sdk/analytics-consent#premium-screen-event',
+      },
+    ],
+    headsUp: {
+      title: 'Native ad_shown became ad_impression',
+      body:
+        'Native ads now log ad_impression, as banners do, where 2.1.3 to 2.1.10 logged ad_shown. Move any native report or audience to the new name. The old legacy event still arrives for now.',
+      to: '/xml-sdk/overview#upgrading-from-2110',
+    },
+  },
   {
     version: '2.1.10',
     date: '2026-11-27',

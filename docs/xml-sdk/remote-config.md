@@ -6,13 +6,16 @@ title: Remote Config
 # Remote Config
 
 Ads, pacing and in-app updates are driven by **one Firebase Remote Config JSON
-parameter**: `ad_configuration`. It carries separate `debug_ad_configuration` and
+parameter**, `ad_configuration`, or — since `2.1.12` — by [four smaller
+parameters](#split-parameters-four-smaller-jsons) that hold the same content. It carries separate `debug_ad_configuration` and
 `release_ad_configuration` blocks — the block used is picked by the `isDebug`
 flag you pass at init (your app's `BuildConfig.DEBUG`), so **apps never swap
 IDs manually**. Each block holds:
 
-- **~28 placement objects** — `{ "enable": boolean, "adId": string, "points": [string] }` (keys defined in `AdPlacementKeys`; `points` is optional — see [Per-point control](#per-point-control))
+- **~28 placement objects** — `{ "enable": boolean, "adId": string, "points": [string] }` (keys defined in `AdPlacementKeys`; `points` is optional — see [Per-point control](#per-point-control)). Each can also carry up to three ad units with different eCPM floors — see [eCPM Floors](/xml-sdk/ecpm-floors)
 - **Pacing** — `ads_enabled`, `native_ad_refresh_time`, `banner_ad_refresh_time`, `interstitial_count`, `interstitial_delay_min_sec`, `interstitial_delay_max_sec`, `resume_delay_sec`
+- **Floor cooldown** — `floor_fail_limit`, `floor_cooldown_min` — see [eCPM Floors](/xml-sdk/ecpm-floors#placement-json)
+- **Premium slot** — `inter_premium_every_n`, `inter_premium_on_ad_fail`, `inter_premium_max_per_session`: open your premium screen in place of some interstitials — see [Frequency & Premium Controls](/xml-sdk/frequency-premium-controls#premium-screen-in-place-of-an-interstitial)
 - **In-app update** — `app_update_type` (`0` flexible, `1` immediate, anything else none) — see [In-App Updates](/xml-sdk/app-update)
 - **`native_ad_design`** — light/dark color palettes, with per-placement overrides
 
@@ -83,6 +86,11 @@ key documented in `AdPlacementKeys`, plus pacing and `native_ad_design`:
         "interstitial_count": 1,
         "interstitial_delay_min_sec": 10,
         "interstitial_delay_max_sec": 30,
+        "inter_premium_every_n": 0,
+        "inter_premium_on_ad_fail": false,
+        "inter_premium_max_per_session": 2,
+        "floor_fail_limit": 3,
+        "floor_cooldown_min": 10,
         "resume_delay_sec": 5,
         "_help_app_update_type": "In-app update (Google Play): 0 = FLEXIBLE (background download, user keeps using the app) | 1 = IMMEDIATE (full-screen blocking update) | any other value, or omit the key = NO update. Independent of ads_enabled.",
         "app_update_type": -1,
@@ -123,6 +131,112 @@ key documented in `AdPlacementKeys`, plus pacing and `native_ad_design`:
 to keep this page scannable. Copy the actual file from the SDK repo root
 (`remote_config_ad_configuration.json`) rather than retyping it by hand, and
 paste the whole thing — both blocks — as the single `ad_configuration` value.
+
+## Split parameters (four smaller JSONs)
+
+:::info[Added in 2.1.12]
+Optional. The combined `ad_configuration` parameter keeps working, so you can move one piece at a time.
+:::
+
+The ad configuration can live in up to four smaller parameters instead of one big JSON: the
+debug block, the release block, and a native ad design for each. With the default
+`configKey` (`ad_configuration`) the parameters are:
+
+| Parameter | Holds |
+|---|---|
+| `ad_configuration` | The combined JSON, as before |
+| `ad_configuration_debug` | The **content** of `debug_ad_configuration`: placements, pacing, floors |
+| `ad_configuration_release` | The **content** of `release_ad_configuration` |
+| `remote_config_native_design_debug` | The debug `native_ad_design` object: `{ "default": …, "overrides": … }` |
+| `remote_config_native_design_release` | The release `native_ad_design` object |
+
+Each split value is the content of the block, **not** wrapped in `debug_ad_configuration`. A split
+block starts like this, and a design value is the object that used to sit under `native_ad_design`:
+
+```json title="ad_configuration_release"
+{
+  "added_in_app_version": "1.0.0",
+  "current_app_version": "1.4.11",
+  "ads_enabled": true,
+  "interstitial_count": 1,
+  "floor_fail_limit": 3,
+  "app_open": { "enable": true, "adId": "ca-app-pub-XXXX/…" }
+}
+```
+
+`added_in_app_version` and `current_app_version` are informational: the SDK only prints them in the
+log, so you can see which app version a value was written for. Keep the block-level settings
+(`ads_enabled`, pacing, floors) at the top, before the placements. Templates for all four live at the
+SDK repo root: `remote_config_ad_configuration_debug.json`, `remote_config_ad_configuration_release.json`,
+`remote_config_native_design_debug.json` and `remote_config_native_design_release.json`.
+
+### Where each piece comes from
+
+The four pieces — debug block, release block, debug design, release design — are each resolved on
+their own, from the first of these that has it:
+
+1. its **split parameter** from Firebase
+2. the matching part of the **combined** parameter from Firebase
+3. its **split in-app default**
+4. the matching part of the **combined** in-app default
+5. the SDK's **bundled** default
+
+A design that has no parameter of its own falls back to a `native_ad_design` written inside its
+block. Empty or malformed values are **skipped**, and a malformed one is logged as a warning, so one bad
+piece never takes the others down. `config_version` is read from the combined parameter only.
+A build still reads only its own pieces: a debug build uses the debug block and the debug design.
+
+The fetch log and `logAdConfiguration` say where every piece came from:
+
+```
+pieces: debug=REMOTE split (app v1.4.0 → v1.4.11), debug design=REMOTE design param, release=DEFAULT split, release design=BUNDLED combined
+```
+
+### Parameter names for apps that share a Firebase project
+
+The names above are defaults. When several apps share one Firebase project, give each app its own on
+the defaults builder; any name you leave out keeps its default:
+
+```kotlin
+RemoteConfigDefaults.Companion.Builder()
+    .setSplitAdConfigurationKeys(
+        debugKey = "photo_ads_debug",
+        releaseKey = "photo_ads_release",
+        debugNativeDesignKey = "photo_native_design_debug",
+        releaseNativeDesignKey = "photo_native_design_release"
+    )
+    // or one at a time: setDebugAdConfigurationKey(…), setReleaseAdConfigurationKey(…),
+    // setDebugNativeAdDesignKey(…), setReleaseNativeAdDesignKey(…)
+```
+
+If you pass a custom `configKey` to `initWithRemoteConfig`, the debug and release names follow it
+(`<configKey>_debug`, `<configKey>_release`); the two design names do not.
+
+### In-app defaults for the split parameters
+
+The in-app defaults mirror the four parameters: the values used until the first fetch, and offline.
+
+```kotlin
+RemoteConfigDefaults.Companion.Builder()
+    .setDebugAdConfigurationAsset(this, "default_ad_configuration_debug.json")
+    .setReleaseAdConfigurationAsset(this, "default_ad_configuration_release.json")
+    .setDebugNativeAdDesignAsset(this, "default_native_ad_design_debug.json")
+    .setReleaseNativeAdDesignAsset(this, "default_native_ad_design_release.json")
+    // or inline: setDebugAdConfigurationJson(…), setReleaseAdConfigurationJson(…),
+    //            setDebugNativeAdDesignJson(…), setReleaseNativeAdDesignJson(…)
+    .build()
+```
+
+`setAdConfigurationAsset` (one combined default file) still works, and you can mix the two styles.
+
+:::warning[Older app versions only read the combined parameter]
+Apps on `2.1.11` or older never look at the split parameters. **Keep the combined `ad_configuration`
+parameter published until those app versions are gone**, and update it alongside the split ones if
+they still need ad changes.
+:::
+
+**Moving over:** add the four split parameters in the console and publish, check that the log shows
+`REMOTE` for each piece, and only then retire the combined parameter once no older app needs it.
 
 ## Shipping your own default JSON
 
@@ -213,8 +327,9 @@ if (mgr.isEnabled(AdPlacementKeys.HOME_BANNER)) {
 }
 ```
 
-- `mgr.adIdFor(key)` — the placement's ad unit ID
-- `mgr.isEnabled(key)` — `ads_enabled` AND placement `enable` AND well-formed ID
+- `mgr.adIdFor(key)` — the placement's ad unit ID (the **standard** floor, or the first enabled floor when `adId` is empty)
+- `mgr.adIdsFor(key)` — every enabled floor's ad unit ID, highest first — see [eCPM Floors](/xml-sdk/ecpm-floors)
+- `mgr.isEnabled(key)` — `ads_enabled` AND placement `enable` AND at least one enabled floor with a well-formed ID
 - `mgr.isEnabled(key, point)` — same, plus blocked if `point` is in that placement's `points` list
 - `mgr.nativeColorsFor(key, isDark)` — native ad palette for a placement + theme
 
@@ -271,12 +386,17 @@ Applied automatically on every (re-)apply:
 
 | JSON key | Effect |
 |---|---|
-| `ads_enabled` | `false` → all ads suppressed (the premium path); callbacks still fire `true` so UI proceeds |
+| `ads_enabled` | `false` → all ads suppressed (the premium path); callbacks still fire `true` so UI proceeds. Tracked apart from the user's premium status: a later config with `true` turns ads back on — see [Frequency & Premium Controls](/xml-sdk/frequency-premium-controls) |
 | `native_ad_refresh_time` | seconds after a native ad was first shown, once the next show call also loads a fresh one in the background (the cached ad is still displayed instantly). `0` never refreshes. Default `15` |
 | `banner_ad_refresh_time` | seconds a loaded banner is **reused** from the cache before the next call requests a fresh one. `0` or less means 15. Default `15` — see [Banner Ads](/xml-sdk/ad-formats/banner#banner-caching) |
 | `interstitial_count` | show an interstitial every N actions (`showAdWithTimeAndCounter`) |
 | `interstitial_delay_min_sec` | minimum seconds between interstitials |
 | `interstitial_delay_max_sec` | force-show after this many seconds |
+| `floor_fail_limit` | failures in a row before a high or medium eCPM floor is skipped for a while. `0` = never skip. Default `3` — see [eCPM Floors](/xml-sdk/ecpm-floors) |
+| `floor_cooldown_min` | minutes a cooled-down floor is skipped. The standard floor is never skipped. Default `10` |
+| `inter_premium_every_n` | every Nth `showAdWithTimeAndCounter` interstitial opens your premium screen instead of the ad. `0` = off (default). Needs `setInterstitialPremiumLauncher` in the app — see [Frequency & Premium Controls](/xml-sdk/frequency-premium-controls#premium-screen-in-place-of-an-interstitial) |
+| `inter_premium_on_ad_fail` | `true` opens the premium screen when that interstitial can't be shown (no fill, failed, timed out). Default `false` |
+| `inter_premium_max_per_session` | most premium screens opened this way per app process. `0` = no cap. Default `2` |
 | `resume_delay_sec` | background seconds before a resume app-open ad |
 | `app_update_type` | `0` flexible, `1` immediate, anything else = no in-app update. Independent of `ads_enabled` — see [In-App Updates](/xml-sdk/app-update) |
 
@@ -377,6 +497,11 @@ rc.testRemoteConfigKeys(listOf("user_custom_value"))      // Map<key, Pair<value
 6. Publish — debug builds fetch instantly (0s interval), release builds cache
    for 12h
 
+**Using the four split parameters instead** (`2.1.12`+): in step 1 add `ad_configuration_debug`,
+`ad_configuration_release`, `remote_config_native_design_debug` and `remote_config_native_design_release`
+(type **JSON**, or your own names from `setSplitAdConfigurationKeys`), and paste the matching split
+template into each. Everything else is the same. See [Split parameters](#split-parameters-four-smaller-jsons).
+
 If your console parameter for the ad JSON isn't named `ad_configuration`, pass its name
 as `configKey` to `initWithRemoteConfig` (the sample app uses `remote_config_json`).
 
@@ -389,6 +514,9 @@ as `configKey` to `initWithRemoteConfig` (the sample app uses `remote_config_jso
 - [ ] Dark theme → native ads use the `dark` palette
 - [ ] Malformed JSON in console → parser falls back to the bundled default, app keeps running
 - [ ] Release build reads `release_ad_configuration` only
+- [ ] Split parameters published → Logcat `pieces:` shows `REMOTE split` / `REMOTE design param` for each piece
+- [ ] One split value made malformed → a warning is logged and that piece falls back, the others still apply
+- [ ] `adId_high` added to a placement → `AdFloors` logs show the high floor tried first (see [eCPM Floors](/xml-sdk/ecpm-floors#setting-it-up))
 - [ ] `app_update_type: -1` → no update dialog anywhere; `0` / `1` → the matching update flow on a Play-installed build
 - [ ] Reorder `flows.first_launch` in `app_navigation_configuration` → the journey follows the new order after the next fetch (`nav.logConfig()` shows `source: REMOTE CONFIG`)
 

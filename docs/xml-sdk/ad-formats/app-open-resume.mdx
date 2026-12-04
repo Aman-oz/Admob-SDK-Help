@@ -84,6 +84,13 @@ override fun onDestroy() {
 ```
 :::
 
+:::info[eCPM floors on the start ad — added in 2.1.12]
+When the `app_open` placement has more than one [floor](/xml-sdk/ecpm-floors), the original
+`loadAppOpenAd(context) { }` waits for **every** floor with no deadline. On a splash, prefer
+`loadAppOpenAd(context, timeoutMillis) { }`: one deadline covers the whole waterfall, extra floor time
+included, and the callback reports `false` when it passes. An ad that arrives later stays loaded.
+:::
+
 ## Resume ad — returning from background
 
 Enable once, load once (typically in your main/home Activity), and the
@@ -151,6 +158,9 @@ adMobManager
 | `setResumeAdAutoPreload(enabled, loadTimeoutMillis)` | `true`, `8000` | `true` preloads when the app goes to the background. `false` loads nothing in the background and loads-then-shows on return, only if the resume delay was met |
 | `setOpenAdResumeTime(seconds)` | `5` | Unchanged: the shortest time in the background before a resume ad is allowed |
 
+With [eCPM floors](/xml-sdk/ecpm-floors), a resume ad loaded on return walks the `app_open_resume`
+floors inside that same `loadTimeoutMillis`, plus any per-floor extra time.
+
 **What happens on return, by default.** If the resume delay has passed and an ad was
 preloaded, it is shown (after the dialog, if you set one). If **no ad is ready** — the
 preload failed, or is still running — the SDK now **loads one and shows it** within
@@ -165,6 +175,7 @@ for premium users, and while a Remote Config placement is disabled.
 
 ```kotlin
 fun loadAppOpenAd(context: Context, onSuccessListener: OnSuccessListener<Boolean>?)
+fun loadAppOpenAd(context: Context, timeoutMillis: Long, onSuccessListener: OnSuccessListener<Boolean>?)   // 2.1.12
 fun showAppOpenAdIfAvailable(onShowAdCompleteListener: OnSuccessListener<Boolean>)
 fun loadResumeAd(context: Context, onSuccessListener: OnSuccessListener<Boolean>?)
 fun showResumeAdIfAvailable(onShowAdCompleteListener: OnSuccessListener<Boolean>)
